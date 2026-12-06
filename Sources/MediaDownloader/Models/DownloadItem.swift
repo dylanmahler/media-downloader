@@ -7,6 +7,8 @@ struct DownloadItem: Identifiable, Codable, Hashable {
     let filePath: String
     let thumbnailPath: String?
     let createdAt: Date
+    /// Converted .gif for X GIF downloads. The MP4 at `filePath` is kept for preview and trimming.
+    let gifPath: String?
 
     init(
         id: UUID = UUID(),
@@ -14,7 +16,8 @@ struct DownloadItem: Identifiable, Codable, Hashable {
         title: String,
         filePath: String,
         thumbnailPath: String?,
-        createdAt: Date
+        createdAt: Date,
+        gifPath: String? = nil
     ) {
         self.id = id
         self.sourceURL = sourceURL
@@ -22,6 +25,20 @@ struct DownloadItem: Identifiable, Codable, Hashable {
         self.filePath = filePath
         self.thumbnailPath = thumbnailPath
         self.createdAt = createdAt
+        self.gifPath = gifPath
+    }
+
+    var isAudio: Bool {
+        URL(fileURLWithPath: filePath).pathExtension.lowercased() == "m4a"
+    }
+
+    /// The file to copy or reveal: the GIF when there is one, otherwise the download itself.
+    var shareFilePath: String {
+        if let gifPath, FileManager.default.fileExists(atPath: gifPath) {
+            return gifPath
+        }
+
+        return filePath
     }
 
     var displayName: String {
