@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installStatusItem()
+        model.updateYtDlp(manual: false)
         activationHotKey.registerActivationHotKey(preferences.hotKeyShortcut(for: .activateApp))
         hotKeyObserver = NotificationCenter.default.addObserver(
             forName: .mediaDownloaderHotKeysDidChange,
@@ -261,6 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Open Media Downloader", action: #selector(openFromMenu), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(openSettingsFromMenu), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdatesFromMenu), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Update yt-dlp", action: #selector(updateYtDlpFromMenu), keyEquivalent: "").target = self
         menu.addItem(withTitle: "About Media Downloader", action: #selector(showAboutFromMenu), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Media Downloader", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -277,6 +279,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func checkForUpdatesFromMenu() {
         NSApp.activate(ignoringOtherApps: true)
         model.checkForUpdates(manual: true)
+    }
+
+    @objc private func updateYtDlpFromMenu() {
+        presentReadyWindow(activate: true)
+        model.updateYtDlp(manual: true)
     }
 
     @objc private func showAboutFromMenu() {
