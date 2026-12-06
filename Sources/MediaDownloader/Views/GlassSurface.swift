@@ -39,28 +39,23 @@ extension View {
     }
 }
 
-/// The dark island treatment: near-black, a faint top-lit hairline, a large soft shadow. No translucency.
+/// The dark island treatment, like the system's Siri bubble: near-black with a faint gradient,
+/// a thin light rim that is brightest at the top, and a large soft shadow.
 struct IslandSurface<S: InsettableShape>: ViewModifier {
     let shape: S
-    var hairline = true
 
     func body(content: Content) -> some View {
         content
-            .background {
-                shape.fill(LinearGradient(
-                    colors: [.black, Color(white: 0.075)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ))
-            }
+            .background { shape.fill(IslandStyle.fill) }
             .clipShape(shape)
-            .overlay {
-                if hairline {
-                    shape.strokeBorder(.white.opacity(0.08), lineWidth: 1)
-                }
-            }
-            .shadow(color: .black.opacity(0.32), radius: 28, x: 0, y: 16)
+            .overlay { shape.strokeBorder(IslandStyle.rim, lineWidth: 1) }
+            .shadow(color: .black.opacity(0.35), radius: 28, x: 0, y: 16)
     }
+}
+
+enum IslandStyle {
+    static let fill = LinearGradient(colors: [Color(white: 0.1), Color(white: 0.03)], startPoint: .top, endPoint: .bottom)
+    static let rim = LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom)
 }
 
 extension View {

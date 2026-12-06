@@ -40,7 +40,7 @@ enum WindowMetrics {
 enum WindowChrome: Equatable {
     /// Liquid Glass (frosted material before macOS 26), floating below the menu bar.
     case glass
-    /// A black surface fused to the top edge that grows out of the screen's island.
+    /// A dark floating bubble just below the screen's island, which it grows out of.
     case island(CGSize)
 
     var islandSize: CGSize? {
@@ -64,13 +64,16 @@ enum WindowChrome: Equatable {
         return CGSize(width: width, height: height)
     }
 
-    /// Height of the bar including the part under the island.
-    var barHeight: CGFloat {
-        WindowMetrics.barHeight + (islandSize?.height ?? 0)
-    }
+    /// Gap between the island and the bubble below it.
+    static let islandGap: CGFloat = 10
 
+    var barHeight: CGFloat { WindowMetrics.barHeight }
+
+    /// Glass floats with shadow room above it; the island bubble sits a small gap below the island,
+    /// in a window whose top is the screen's top edge so it can start as the island itself.
     var topInset: CGFloat {
-        islandSize == nil ? WindowMetrics.shadowInset : 0
+        guard let islandSize else { return WindowMetrics.shadowInset }
+        return islandSize.height + Self.islandGap
     }
 
     func contentHeight(historyCount: Int, showsTrim: Bool) -> CGFloat {

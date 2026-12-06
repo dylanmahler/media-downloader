@@ -137,28 +137,25 @@ struct ContentView: View {
     @ViewBuilder
     private var inputBar: some View {
         if let island = chrome.islandSize {
-            // The island itself grows: same black, fused to the top edge, then the field fades in.
+            // Starts as the island itself, then springs down and out into the floating bubble below it.
             let expanded = islandExpanded || !animates
-            let bottomRadius = expanded ? WindowMetrics.barRadius : island.height / 2
-            let shape = UnevenRoundedRectangle(
-                bottomLeadingRadius: bottomRadius,
-                bottomTrailingRadius: bottomRadius,
-                style: .continuous
-            )
+            let shape = Capsule(style: .continuous)
             shape
-                .fill(LinearGradient(colors: [.black, .black, Color(white: 0.075)], startPoint: .top, endPoint: .bottom))
+                .fill(expanded ? AnyShapeStyle(IslandStyle.fill) : AnyShapeStyle(Color.black))
                 .frame(
                     width: expanded ? WindowMetrics.contentWidth : island.width,
                     height: expanded ? chrome.barHeight : island.height
                 )
-                // The field rides inside the growing surface and is clipped to it, so nothing spills past its edge.
+                // The field rides inside the growing bubble and is clipped to it.
                 .overlay(alignment: .top) {
                     inputField
                         .opacity(inputAppeared ? 1 : 0)
                         .scaleEffect(inputAppeared || !animates ? 1 : 0.94, anchor: .top)
                 }
                 .clipShape(shape)
-                .shadow(color: .black.opacity(expanded ? 0.32 : 0), radius: 28, x: 0, y: 16)
+                .overlay { shape.strokeBorder(IslandStyle.rim, lineWidth: 1).opacity(expanded ? 1 : 0) }
+                .shadow(color: .black.opacity(expanded ? 0.35 : 0), radius: 28, x: 0, y: 16)
+                .offset(y: expanded ? 0 : -chrome.topInset)
                 .frame(width: WindowMetrics.contentWidth, height: chrome.barHeight, alignment: .top)
         } else {
             inputField

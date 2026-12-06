@@ -64,8 +64,8 @@ private struct BarChrome: ViewModifier {
     let chrome: WindowChrome
 
     func body(content: Content) -> some View {
-        if let island = chrome.islandSize {
-            content.padding(.top, island.height)
+        if chrome.islandSize != nil {
+            content
         } else {
             content.glassSurface(Capsule(style: .continuous))
         }
