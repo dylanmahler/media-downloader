@@ -231,8 +231,7 @@ final class AppModel: ObservableObject {
                 filePath: result.fileURL.path,
                 thumbnailPath: thumbnailPath?.path,
                 createdAt: Date(),
-                gifPath: gifURL?.path,
-                mp3Path: result.mp3URL?.path
+                gifPath: gifURL?.path
             )
 
             history.insert(item, at: 0)

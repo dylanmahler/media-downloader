@@ -32,7 +32,8 @@ actor MediaDownloaderService {
             "--no-progress",
             "--restrict-filenames",
             "--merge-output-format", "mp4",
-            "--recode-video", "mp4",
+            // Audio-only downloads arrive as .m4a; keep them as they are instead of re-encoding to MP4.
+            "--recode-video", Self.recodeRule,
             "-S", "vcodec:h264,acodec:aac,ext:mp4:m4a",
             "--paths", destinationFolder.path,
             "--output", "%(title).180B [%(id)s].%(ext)s",
@@ -68,7 +69,7 @@ actor MediaDownloaderService {
                 .first(where: { $0.hasPrefix(Self.audioTagsPrefix) })
                 .flatMap { Self.audioTags(line: $0) } ?? AudioTags(title: title)
             let audio = try await extractAudio(from: fileURL, tags: tags)
-            return DownloadResult(fileURL: audio.m4a, title: title, mp3URL: audio.mp3, artworkURL: audio.artwork)
+            return DownloadResult(fileURL: audio.m4a, title: title, artworkURL: audio.artwork)
         }
 
         return DownloadResult(fileURL: fileURL, title: title, isAnimatedGIF: isAnimatedGIF)
@@ -83,6 +84,7 @@ actor MediaDownloaderService {
     }
 
     nonisolated static let audioTagsPrefix = "MDL-AUDIO:"
+    nonisolated static let recodeRule = "m4a>m4a/mp4"
 
     struct AudioTags: Decodable, Equatable {
         var title: String?
@@ -142,23 +144,13 @@ actor MediaDownloaderService {
             + codec + metadataArguments(tags) + ["-movflags", "+faststart", outputURL.path]
     }
 
-    nonisolated static func mp3Arguments(
-        sourceURL: URL,
-        coverURL: URL? = nil,
-        tags: AudioTags = AudioTags(),
-        outputURL: URL
-    ) -> [String] {
-        coverInputArguments(sourceURL: sourceURL, coverURL: coverURL)
-            + ["-c:a", "libmp3lame", "-q:a", "2", "-id3v2_version", "3"]
-            + metadataArguments(tags) + [outputURL.path]
-    }
-
-    /// yt-dlp wraps audio-only downloads in an MP4 with no picture. Save them as .m4a and .mp3
-    /// instead, tagged with the track name and artist and with the cover art embedded when there is one.
-    private func extractAudio(from sourceURL: URL, tags: AudioTags) async throws -> (m4a: URL, mp3: URL?, artwork: URL?) {
+    /// yt-dlp wraps audio-only downloads in an MP4 with no picture. Save them as .m4a
+    /// instead (the stream itself, not re-encoded), tagged with the track name and artist and with the cover art embedded when there is one.
+    private func extractAudio(from sourceURL: URL, tags: AudioTags) async throws -> (m4a: URL, artwork: URL?) {
         let base = sourceURL.deletingPathExtension()
         let m4aURL = base.appendingPathExtension("m4a")
-        let mp3URL = base.appendingPathExtension("mp3")
+        // The download may already be the .m4a, so tag into a side file and swap it in.
+        let taggedURL = base.appendingPathExtension("tagging").appendingPathExtension("m4a")
         let coverURL = await downloadArtwork(tags.artworkURL)
 
         // Try with artwork first, then without it; copy the AAC stream before falling back to re-encoding.
@@ -170,7 +162,7 @@ actor MediaDownloaderService {
                 do {
                     _ = try await runProcess(
                         executable: "/usr/bin/env",
-                        arguments: Self.m4aArguments(sourceURL: sourceURL, coverURL: cover, tags: tags, outputURL: m4aURL, reencode: reencode)
+                        arguments: Self.m4aArguments(sourceURL: sourceURL, coverURL: cover, tags: tags, outputURL: taggedURL, reencode: reencode)
                     )
                     m4aDone = true
                 } catch {
@@ -178,20 +170,18 @@ actor MediaDownloaderService {
                 }
             }
         }
-        if !m4aDone, let lastError {
-            throw lastError
-        }
-
-        var mp3Done = false
-        for cover in covers where !mp3Done {
-            mp3Done = (try? await runProcess(
-                executable: "/usr/bin/env",
-                arguments: Self.mp3Arguments(sourceURL: sourceURL, coverURL: cover, tags: tags, outputURL: mp3URL)
-            )) != nil
+        if !m4aDone {
+            try? fileManager.removeItem(at: taggedURL)
+            if sourceURL.pathExtension.lowercased() == "m4a" {
+                return (sourceURL, coverURL)
+            }
+            throw lastError ?? MediaDownloaderError.missingOutputFile
         }
 
         try? fileManager.removeItem(at: sourceURL)
-        return (m4aURL, mp3Done ? mp3URL : nil, coverURL)
+        try? fileManager.removeItem(at: m4aURL)
+        try fileManager.moveItem(at: taggedURL, to: m4aURL)
+        return (m4aURL, coverURL)
     }
 
     /// Best-effort: saves the cover to a temporary file, or returns nil.
@@ -231,7 +221,7 @@ actor MediaDownloaderService {
     }
 
     private func newestMediaFile(in folder: URL, after date: Date) throws -> URL {
-        let extensions = Set(["mp4", "m4v", "mov"])
+        let extensions = Set(["mp4", "m4v", "mov", "m4a"])
         let files = try fileManager.contentsOfDirectory(
             at: folder,
             includingPropertiesForKeys: [.contentModificationDateKey],

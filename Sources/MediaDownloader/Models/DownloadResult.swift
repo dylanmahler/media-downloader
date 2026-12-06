@@ -5,8 +5,6 @@ struct DownloadResult {
     let title: String
     /// True when the source is an X/Twitter "GIF" (served by X as a silent, looping MP4).
     var isAnimatedGIF: Bool = false
-    /// MP3 saved next to the .m4a at `fileURL` for audio-only sources such as SoundCloud.
-    var mp3URL: URL? = nil
     /// Temporary cover-art file for audio downloads; used for the history thumbnail.
     var artworkURL: URL? = nil
 }

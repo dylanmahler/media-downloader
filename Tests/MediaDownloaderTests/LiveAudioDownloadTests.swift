@@ -13,9 +13,8 @@ final class LiveAudioDownloadTests: XCTestCase {
 
         let result = try await MediaDownloaderService().download(sourceURL: url, destinationFolder: folder)
         XCTAssertEqual(result.fileURL.pathExtension, "m4a")
-        XCTAssertEqual(result.mp3URL?.pathExtension, "mp3")
         XCTAssertNotNil(result.artworkURL)
-        print("MDL-LIVE m4a=\(result.fileURL.path) mp3=\(result.mp3URL?.path ?? "-") art=\(result.artworkURL?.path ?? "-")")
+        print("MDL-LIVE m4a=\(result.fileURL.path) art=\(result.artworkURL?.path ?? "-")")
     }
 
     override func setUp() async throws {
