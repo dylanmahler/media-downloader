@@ -4,6 +4,7 @@ import SwiftUI
 struct DownloadInputView: View {
     @Binding var text: String
     let isDownloading: Bool
+    var progress: Double? = nil
     let folderName: String
     let onSubmit: () -> Void
     let onPaste: () -> Void
@@ -25,9 +26,18 @@ struct DownloadInputView: View {
             .frame(height: 36)
 
             if isDownloading {
-                CircularDownloadIndicator()
-                    .frame(width: 24, height: 24)
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                HStack(spacing: 8) {
+                    if let progress {
+                        Text(progress, format: .percent.precision(.fractionLength(0)))
+                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(Color.primary.opacity(0.58))
+                            .contentTransition(.numericText())
+                    }
+
+                    CircularDownloadIndicator(progress: progress)
+                        .frame(width: 24, height: 24)
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
 
             InputSettingsButton(
@@ -113,7 +123,9 @@ private final class InputMenuActionTarget: NSObject {
     }
 }
 
+/// Spins while there's no percentage (starting, converting); fills clockwise once there is one.
 private struct CircularDownloadIndicator: View {
+    let progress: Double?
     @State private var rotation: Double = 0
 
     var body: some View {
@@ -122,12 +134,13 @@ private struct CircularDownloadIndicator: View {
                 .stroke(Color.primary.opacity(0.12), lineWidth: 2.4)
 
             Circle()
-                .trim(from: 0.08, to: 0.74)
+                .trim(from: progress == nil ? 0.08 : 0, to: progress.map { max($0, 0.02) } ?? 0.74)
                 .stroke(
                     Color.primary.opacity(0.72),
                     style: StrokeStyle(lineWidth: 2.4, lineCap: .round)
                 )
-                .rotationEffect(.degrees(rotation))
+                .rotationEffect(.degrees(progress == nil ? rotation : -90))
+                .animation(.easeOut(duration: 0.2), value: progress)
         }
         .padding(3)
         .onAppear {

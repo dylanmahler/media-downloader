@@ -20,7 +20,11 @@ enum MediaDownloaderError: LocalizedError {
 actor MediaDownloaderService {
     private let fileManager = FileManager.default
 
-    func download(sourceURL: String, destinationFolder: URL) async throws -> DownloadResult {
+    func download(
+        sourceURL: String,
+        destinationFolder: URL,
+        onProgress: @escaping @Sendable (Double) -> Void = { _ in }
+    ) async throws -> DownloadResult {
         try await requireTool("yt-dlp")
         try await requireTool("ffmpeg")
         try fileManager.createDirectory(at: destinationFolder, withIntermediateDirectories: true)
@@ -29,7 +33,10 @@ actor MediaDownloaderService {
         let arguments = [
             "yt-dlp",
             "--no-playlist",
-            "--no-progress",
+            // --print implies quiet mode; --progress keeps the progress lines, one per line.
+            "--progress",
+            "--newline",
+            "--progress-template", "download:\(Self.progressPrefix)%(progress._percent_str)s",
             "--restrict-filenames",
             "--merge-output-format", "mp4",
             // Audio-only downloads arrive as .m4a; keep them as they are instead of re-encoding to MP4.
@@ -45,11 +52,15 @@ actor MediaDownloaderService {
             sourceURL
         ]
 
-        let output = try await runProcess(executable: "/usr/bin/env", arguments: arguments)
+        let output = try await runProcess(executable: "/usr/bin/env", arguments: arguments) { line in
+            if let fraction = Self.progressFraction(line: line) {
+                onProgress(fraction)
+            }
+        }
         let lines = output
             .split(whereSeparator: \.isNewline)
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+            .filter { !$0.isEmpty && !$0.hasPrefix(Self.progressPrefix) }
 
         let filePath = lines.first(where: { $0.hasPrefix("/") && fileManager.fileExists(atPath: $0) })
         let fileURL = try filePath.map(URL.init(fileURLWithPath:)) ?? newestMediaFile(in: destinationFolder, after: startDate)
@@ -76,6 +87,16 @@ actor MediaDownloaderService {
     }
 
     nonisolated static let metadataPrefix = "MDL-META:"
+    nonisolated static let progressPrefix = "MDL-PROGRESS:"
+
+    /// Reads yt-dlp's percent string (e.g. " 42.3%") from a progress line as 0...1.
+    nonisolated static func progressFraction(line: String) -> Double? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix(progressPrefix) else { return nil }
+        let number = trimmed.dropFirst(progressPrefix.count).filter { $0.isNumber || $0 == "." }
+        guard let percent = Double(number) else { return nil }
+        return min(max(percent / 100, 0), 1)
+    }
     nonisolated static let videoCodecPrefix = "MDL-VCODEC:"
 
     /// yt-dlp reports `vcodec` as "none" for audio-only sources such as SoundCloud.
@@ -248,11 +269,17 @@ actor MediaDownloaderService {
         return newest
     }
 
-    private func runProcess(executable: String, arguments: [String]) async throws -> String {
+    private func runProcess(
+        executable: String,
+        arguments: [String],
+        onLine: (@Sendable (String) -> Void)? = nil
+    ) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             let process = Process()
             let stdout = Pipe()
             let stderr = Pipe()
+            let output = ProcessOutputCollector(onLine: onLine)
+            let errors = ProcessOutputCollector(onLine: nil)
 
             process.executableURL = URL(fileURLWithPath: executable)
             process.arguments = arguments
@@ -260,24 +287,67 @@ actor MediaDownloaderService {
             process.standardOutput = stdout
             process.standardError = stderr
 
+            // Read as data arrives: progress lines can fill a pipe buffer long before yt-dlp exits.
+            stdout.fileHandleForReading.readabilityHandler = { output.append($0.availableData) }
+            stderr.fileHandleForReading.readabilityHandler = { errors.append($0.availableData) }
+
             process.terminationHandler = { process in
-                let outputData = stdout.fileHandleForReading.readDataToEndOfFile()
-                let errorData = stderr.fileHandleForReading.readDataToEndOfFile()
-                let output = String(data: outputData, encoding: .utf8) ?? ""
-                let error = String(data: errorData, encoding: .utf8) ?? ""
+                stdout.fileHandleForReading.readabilityHandler = nil
+                stderr.fileHandleForReading.readabilityHandler = nil
+                output.append(stdout.fileHandleForReading.readDataToEndOfFile())
+                errors.append(stderr.fileHandleForReading.readDataToEndOfFile())
 
                 if process.terminationStatus == 0 {
-                    continuation.resume(returning: output)
+                    continuation.resume(returning: output.finish())
                 } else {
-                    continuation.resume(throwing: MediaDownloaderError.processFailed(error))
+                    continuation.resume(throwing: MediaDownloaderError.processFailed(errors.finish()))
                 }
             }
 
             do {
                 try process.run()
             } catch {
+                stdout.fileHandleForReading.readabilityHandler = nil
+                stderr.fileHandleForReading.readabilityHandler = nil
                 continuation.resume(throwing: error)
             }
         }
+    }
+}
+
+/// Collects a process's output and reports each complete line as it arrives.
+final class ProcessOutputCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    private var pending = Data()
+    private let onLine: (@Sendable (String) -> Void)?
+
+    init(onLine: (@Sendable (String) -> Void)?) {
+        self.onLine = onLine
+    }
+
+    func append(_ chunk: Data) {
+        guard !chunk.isEmpty else { return }
+        lock.lock()
+        data.append(chunk)
+        var lines: [String] = []
+        if onLine != nil {
+            pending.append(chunk)
+            while let newline = pending.firstIndex(where: { $0 == 0x0A || $0 == 0x0D }) {
+                let lineData = pending[pending.startIndex..<newline]
+                pending.removeSubrange(pending.startIndex...newline)
+                if let line = String(data: lineData, encoding: .utf8), !line.isEmpty {
+                    lines.append(line)
+                }
+            }
+        }
+        lock.unlock()
+        lines.forEach { onLine?($0) }
+    }
+
+    func finish() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return String(data: data, encoding: .utf8) ?? ""
     }
 }

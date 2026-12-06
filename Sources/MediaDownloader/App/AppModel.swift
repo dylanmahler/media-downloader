@@ -6,6 +6,8 @@ final class AppModel: ObservableObject {
     @Published var inputText = ""
     @Published private(set) var history: [DownloadItem] = []
     @Published private(set) var isDownloading = false
+    /// 0...1 while yt-dlp is transferring; nil while starting up or converting.
+    @Published private(set) var downloadProgress: Double?
     @Published var statusMessage: String?
     @Published var activeTrimSession: ActiveTrimSession?
     @Published private(set) var isCheckingForUpdates = false
@@ -229,10 +231,27 @@ final class AppModel: ObservableObject {
         }
 
         isDownloading = true
+        downloadProgress = nil
         statusMessage = "Downloading..."
 
         do {
-            let result = try await downloader.download(sourceURL: sourceURL, destinationFolder: preferences.downloadFolder)
+            let result = try await downloader.download(
+                sourceURL: sourceURL,
+                destinationFolder: preferences.downloadFolder
+            ) { [weak self] fraction in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isDownloading else { return }
+                    // At 100% yt-dlp moves on to merging and converting, which has no percentage.
+                    // Fragmented streams report a rough early estimate that can dip; only move
+                    // backwards when a new stream (e.g. the audio after the video) starts over.
+                    if let current = self.downloadProgress, fraction < current, current - fraction < 0.5 {
+                        return
+                    }
+                    self.downloadProgress = fraction < 1 ? fraction : nil
+                    self.statusMessage = fraction < 1 ? "Downloading..." : "Converting..."
+                }
+            }
+            downloadProgress = nil
             let thumbnailPath: URL?
             if let artworkURL = result.artworkURL {
                 thumbnailPath = try? await thumbnailGenerator.thumbnailPath(forArtwork: artworkURL, named: result.fileURL)
@@ -272,6 +291,7 @@ final class AppModel: ObservableObject {
         }
 
         isDownloading = false
+        downloadProgress = nil
     }
 
     /// Best-effort: if conversion fails, the MP4 is still there and gets used instead.
