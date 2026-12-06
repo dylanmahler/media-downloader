@@ -53,12 +53,7 @@ struct DownloadInputView: View {
         .padding(.leading, 20)
         .padding(.trailing, 12)
         .frame(width: 680, height: 64)
-        .background(.ultraThinMaterial, in: Capsule(style: .continuous))
-        .overlay {
-            Capsule(style: .continuous)
-                .strokeBorder(.white.opacity(0.16), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.22), radius: 28, x: 0, y: 18)
+        .glassSurface(Capsule(style: .continuous))
         .onHover { isHovering = $0 }
     }
 }

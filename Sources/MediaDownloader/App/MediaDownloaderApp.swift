@@ -83,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func presentWindow(activate: Bool) {
         let window = makeWindowIfNeeded()
-        centerWindowOnCurrentDisplay(window)
+        placeWindowOnCurrentDisplay(window)
         window.makeKeyAndOrderFront(nil)
 
         if activate {
@@ -109,12 +109,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return window
         }
 
-        let windowSize = preferredWindowSize(for: currentDisplayVisibleFrame())
+        // Starts at the input bar's height; ContentView reports the real height once it lays out.
+        let windowSize = NSSize(width: Self.windowWidth, height: 64 + ContentView.shadowInset * 2)
 
         let contentView = NSHostingView(
-            rootView: ContentView(model: model)
-                .frame(width: windowSize.width, height: windowSize.height)
+            rootView: ContentView(model: model, onContentHeightChange: { [weak self] height in
+                self?.fitWindow(toContentHeight: height)
+            })
+            .frame(width: Self.windowWidth)
         )
+        contentView.sizingOptions = []
 
         let window = SpotlightWindow(
             contentRect: NSRect(origin: .zero, size: windowSize),
@@ -131,7 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.level = .normal
         window.collectionBehavior = [.moveToActiveSpace]
         window.title = "Media Downloader"
-        centerWindowOnCurrentDisplay(window)
+        placeWindowOnCurrentDisplay(window)
 
         self.window = window
         return window
@@ -204,11 +208,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 900, height: 1060)
     }
 
-    private func preferredWindowSize(for visibleFrame: NSRect) -> NSSize {
-        NSSize(
-            width: min(860, max(760, visibleFrame.width - 32)),
-            height: min(1060, max(760, visibleFrame.height - 24))
-        )
+    /// The 680pt panels plus the shadow inset on each side.
+    private static let windowWidth: CGFloat = 680 + ContentView.shadowInset * 2
+
+    /// Spotlight-style: centred horizontally, top edge a fifth of the way down, growing downward.
+    private func placeWindowOnCurrentDisplay(_ window: NSWindow) {
+        let visibleFrame = currentDisplayVisibleFrame()
+        let size = window.frame.size
+        let top = visibleFrame.maxY - visibleFrame.height * 0.2
+        window.setFrameOrigin(NSPoint(x: visibleFrame.midX - size.width / 2, y: top - size.height))
+    }
+
+    private var pendingShrink: DispatchWorkItem?
+
+    /// Keeps the window exactly as tall as its content, with the top edge fixed.
+    /// Growth applies at once; shrinking waits for the outgoing view to fade so it isn't clipped.
+    private func fitWindow(toContentHeight height: CGFloat) {
+        guard let window else { return }
+        pendingShrink?.cancel()
+        pendingShrink = nil
+
+        let screenHeight = window.screen?.visibleFrame.height ?? currentDisplayVisibleFrame().height
+        let target = min(ceil(height), screenHeight)
+        let apply = { [weak window] in
+            guard let window, abs(window.frame.height - target) > 0.5 else { return }
+            var frame = window.frame
+            frame.origin.y = frame.maxY - target
+            frame.size.height = target
+            window.setFrame(frame, display: true)
+        }
+
+        if target >= window.frame.height {
+            apply()
+        } else {
+            let work = DispatchWorkItem(block: apply)
+            pendingShrink = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
+        }
     }
 
     private func installStatusItem() {
