@@ -44,13 +44,10 @@ struct IslandPillView: View {
         let shape = Capsule(style: .continuous)
         let topInset = island.height + WindowChrome.islandGap
 
-        shape
-            .fill(isShown ? AnyShapeStyle(IslandStyle.fill) : AnyShapeStyle(Color.black))
+        Color.clear
             .frame(width: size.width, height: size.height)
             .overlay { content }
-            .clipShape(shape)
-            .overlay { shape.strokeBorder(IslandStyle.rim, lineWidth: 1).opacity(isShown ? 1 : 0) }
-            .shadow(color: .black.opacity(isShown ? 0.35 : 0), radius: 18, x: 0, y: 10)
+            .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !isShown))
             .contentShape(shape)
             .onTapGesture(perform: onOpen)
             .offset(y: isShown ? topInset : 0)
