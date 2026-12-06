@@ -140,8 +140,7 @@ struct ContentView: View {
             // Starts as the island itself, then springs down and out into the floating bubble below it.
             let expanded = islandExpanded || !animates
             let shape = Capsule(style: .continuous)
-            shape
-                .fill(expanded ? AnyShapeStyle(IslandStyle.fill) : AnyShapeStyle(Color.black))
+            Color.clear
                 .frame(
                     width: expanded ? WindowMetrics.contentWidth : island.width,
                     height: expanded ? chrome.barHeight : island.height
@@ -152,9 +151,7 @@ struct ContentView: View {
                         .opacity(inputAppeared ? 1 : 0)
                         .scaleEffect(inputAppeared || !animates ? 1 : 0.94, anchor: .top)
                 }
-                .clipShape(shape)
-                .overlay { shape.strokeBorder(IslandStyle.rim, lineWidth: 1).opacity(expanded ? 1 : 0) }
-                .shadow(color: .black.opacity(expanded ? 0.35 : 0), radius: 28, x: 0, y: 16)
+                .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !expanded))
                 .offset(y: expanded ? 0 : -chrome.topInset)
                 .frame(width: WindowMetrics.contentWidth, height: chrome.barHeight, alignment: .top)
         } else {
