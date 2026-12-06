@@ -1,4 +1,5 @@
 @testable import MediaDownloader
+import AppKit
 import XCTest
 
 final class HistoryDragTests: XCTestCase {
@@ -43,10 +44,15 @@ final class HistoryDragTests: XCTestCase {
         XCTAssertNil(item(file: "missing.mp4").dragFileURL)
     }
 
-    func testDragProviderCarriesAFileURL() throws {
-        touch("clip.mp4")
-        let url = try XCTUnwrap(item(file: "clip.mp4").dragFileURL)
-        let provider = try XCTUnwrap(NSItemProvider(contentsOf: url))
-        XCTAssertTrue(provider.hasItemConformingToTypeIdentifier("public.file-url"))
+    func testDragPutsAPlainFileURLOnThePasteboard() throws {
+        // What the AppKit drag writes; Electron/Chromium apps read public.file-url from here.
+        touch("clip.gif")
+        let url = try XCTUnwrap(item(file: "clip.gif").dragFileURL)
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("HistoryDragTests-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.writeObjects([url as NSURL]))
+        XCTAssertTrue(pasteboard.types?.contains(.fileURL) == true)
+        XCTAssertEqual(pasteboard.readObjects(forClasses: [NSURL.self])?.first as? URL, url)
     }
 }
