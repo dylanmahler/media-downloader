@@ -28,7 +28,7 @@ struct DownloadInputView: View {
         PasteAwareTextField(
             text: $text,
             placeholder: "Paste a link from X, TikTok, Instagram, YouTube…",
-            fontSize: chrome.islandSize == nil ? 21 : 19,
+            fontSize: chrome.islandSize == nil ? 21 : 22,
             onSubmit: onSubmit,
             onPaste: onPaste,
             onTab: onFocusHistory
@@ -79,28 +79,20 @@ struct DownloadInputView: View {
         .onHover { isHovering = $0 }
     }
 
-    /// The island sits in the middle of the bar, so the field takes the half to its left and the
-    /// progress and settings the half to its right. Nothing is drawn under the island itself.
+    /// Like Siri: the island sits in the top of the bar, and the text row runs the full width, centred
+    /// in the bar, which puts it just below the island.
     private var islandBar: some View {
         let height = chrome.barHeight
-        let half = (WindowMetrics.contentWidth - chrome.islandCutoutWidth) / 2
         // The settings circle sits concentric with the end of the capsule.
         let buttonInset = (height - WindowMetrics.barButtonSize) / 2
-        return HStack(spacing: 0) {
+        return HStack(spacing: 12) {
             field
-                .frame(height: 26)
-                .padding(.leading, height / 2)
-                .frame(width: half, alignment: .leading)
-            Color.clear
-                .frame(width: chrome.islandCutoutWidth)
-            HStack(spacing: 12) {
-                Spacer(minLength: 0)
-                progressIndicator
-                settingsButton
-            }
-            .padding(.trailing, buttonInset)
-            .frame(width: half)
+                .frame(height: 28)
+            progressIndicator
+            settingsButton
         }
+        .padding(.leading, buttonInset + 12)
+        .padding(.trailing, buttonInset)
         .frame(width: WindowMetrics.contentWidth, height: height)
         .onHover { isHovering = $0 }
     }

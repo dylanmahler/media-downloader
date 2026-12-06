@@ -156,13 +156,17 @@ struct ContentView: View {
                 // The field rides inside the growing bubble and is clipped to it.
                 .overlay {
                     ZStack {
+                        // The cover stays on the island while the bubble's top drops below the screen edge.
                         IslandCover(island: island)
+                            .offset(y: expanded ? -chrome.topInset : 0)
                         inputField
                             .opacity(inputAppeared ? 1 : 0)
                             .scaleEffect(inputAppeared || !animates ? 1 : 0.96)
                     }
                 }
                 .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !expanded))
+                // Collapsed, it is the island itself, at the very top of the screen.
+                .offset(y: expanded ? 0 : -chrome.topInset)
                 .frame(width: WindowMetrics.contentWidth, height: chrome.barHeight, alignment: .top)
         } else {
             inputField
