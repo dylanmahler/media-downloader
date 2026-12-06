@@ -28,7 +28,7 @@ struct IslandPillView: View {
     static let downloadingSide: CGFloat = 52
     static let doneSide: CGFloat = 150
 
-    static func height(for island: CGSize) -> CGFloat { island.height + WindowChrome.islandWrap }
+    static func height(for island: CGSize) -> CGFloat { WindowChrome.wrappedHeight(island: island) }
     static func maxWidth(for island: CGSize) -> CGFloat { island.width + doneSide * 2 }
 
     private var height: CGFloat { Self.height(for: island) }
@@ -51,7 +51,12 @@ struct IslandPillView: View {
 
         Color.clear
             .frame(width: island.width + side * 2, height: isShown ? height : island.height)
-            .overlay { content }
+            .overlay {
+                ZStack {
+                    IslandCover(island: island)
+                    content
+                }
+            }
             .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !isShown))
             .contentShape(shape)
             .onTapGesture(perform: onOpen)
