@@ -50,28 +50,31 @@ struct IslandSurface<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // The veil sits right behind the content, and the glass goes behind both. The glass has to be
+            // applied to the content itself: inside a GlassEffectContainer, glass on a separate background
+            // view is drawn over its siblings and smears the text.
             .background {
                 ZStack {
-                    IslandGlass(shape: shape)
                     shape.fill(fade.gradient)
                     shape.fill(Color.black).opacity(collapsed ? 1 : 0)
                 }
             }
+            .modifier(IslandGlass(shape: shape))
             .clipShape(shape)
             .overlay { shape.strokeBorder(IslandStyle.rim, lineWidth: 1).opacity(collapsed ? 0 : 1) }
             .shadow(color: .black.opacity(collapsed ? 0 : 0.16), radius: 24, x: 0, y: 12)
     }
 }
 
-/// Clear glass under the fade; the frosted material before macOS 26.
-private struct IslandGlass<S: InsettableShape>: View {
+/// Clear glass behind the content; the frosted material before macOS 26.
+private struct IslandGlass<S: InsettableShape>: ViewModifier {
     let shape: S
 
-    var body: some View {
+    func body(content: Content) -> some View {
         if #available(macOS 26, *) {
-            Color.clear.glassEffect(.regular, in: shape)
+            content.glassEffect(.regular, in: shape)
         } else {
-            shape.fill(.ultraThinMaterial)
+            content.background(.ultraThinMaterial, in: shape)
         }
     }
 }
