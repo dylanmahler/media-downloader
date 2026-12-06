@@ -19,10 +19,11 @@ final class WindowMetricsTests: XCTestCase {
         XCTAssertEqual(glass.contentHeight(historyCount: 9, showsTrim: false), 40 + 64 + 8 + 300 + 40)
     }
 
-    func testIslandBubbleFloatsBelowTheIsland() {
+    func testIslandBubbleWrapsTheIsland() {
         let island = WindowChrome.island(CGSize(width: 59, height: 40))
-        XCTAssertEqual(island.topInset, 40 + 10)
-        XCTAssertEqual(island.barHeight, 64)
-        XCTAssertEqual(island.contentHeight(historyCount: 1, showsTrim: true), 50 + 64 + 8 + 520 + 8 + 88 + 40)
+        XCTAssertEqual(island.topInset, 0)
+        XCTAssertEqual(island.barHeight, 46)
+        XCTAssertEqual(island.islandCutoutWidth, 59 + 24)
+        XCTAssertEqual(island.contentHeight(historyCount: 1, showsTrim: true), 0 + 46 + 8 + 520 + 8 + 88 + 40)
     }
 }

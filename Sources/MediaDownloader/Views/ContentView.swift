@@ -145,7 +145,7 @@ struct ContentView: View {
     @ViewBuilder
     private var inputBar: some View {
         if let island = chrome.islandSize {
-            // Starts as the island itself, then springs down and out into the floating bubble below it.
+            // Starts as the island itself, then stretches out sideways (and a little down) to wrap it.
             let expanded = islandExpanded || !animates
             let shape = Capsule(style: .continuous)
             Color.clear
@@ -154,13 +154,12 @@ struct ContentView: View {
                     height: expanded ? chrome.barHeight : island.height
                 )
                 // The field rides inside the growing bubble and is clipped to it.
-                .overlay(alignment: .top) {
+                .overlay {
                     inputField
                         .opacity(inputAppeared ? 1 : 0)
-                        .scaleEffect(inputAppeared || !animates ? 1 : 0.94, anchor: .top)
+                        .scaleEffect(inputAppeared || !animates ? 1 : 0.96)
                 }
                 .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !expanded))
-                .offset(y: expanded ? 0 : -chrome.topInset)
                 .frame(width: WindowMetrics.contentWidth, height: chrome.barHeight, alignment: .top)
         } else {
             inputField

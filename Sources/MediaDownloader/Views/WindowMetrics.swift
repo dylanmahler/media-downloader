@@ -40,7 +40,7 @@ enum WindowMetrics {
 enum WindowChrome: Equatable {
     /// Liquid Glass (frosted material before macOS 26), floating below the menu bar.
     case glass
-    /// A dark floating bubble just below the screen's island, which it grows out of.
+    /// A dark bubble that wraps around the screen's island, like Siri: the island stretches out into it.
     case island(CGSize)
 
     var islandSize: CGSize? {
@@ -64,16 +64,27 @@ enum WindowChrome: Equatable {
         return CGSize(width: width, height: height)
     }
 
-    /// Gap between the island and the bubble below it.
-    static let islandGap: CGFloat = 10
+    /// How far the island bubble reaches below the island it wraps around.
+    static let islandWrap: CGFloat = 6
+    /// Clear space on each side of the island's cut-out, where nothing is drawn.
+    static let islandClearance: CGFloat = 12
 
-    var barHeight: CGFloat { WindowMetrics.barHeight }
+    /// The island bubble is only a little taller than the island it wraps.
+    var barHeight: CGFloat {
+        guard let islandSize else { return WindowMetrics.barHeight }
+        return islandSize.height + Self.islandWrap
+    }
 
-    /// Glass floats with shadow room above it; the island bubble sits a small gap below the island,
-    /// in a window whose top is the screen's top edge so it can start as the island itself.
+    /// Glass floats with shadow room above it; the island bubble starts at the screen's top edge,
+    /// so the island sits inside it.
     var topInset: CGFloat {
-        guard let islandSize else { return WindowMetrics.shadowInset }
-        return islandSize.height + Self.islandGap
+        islandSize == nil ? WindowMetrics.shadowInset : 0
+    }
+
+    /// The part of the bar the island covers, plus clearance either side.
+    var islandCutoutWidth: CGFloat {
+        guard let islandSize else { return 0 }
+        return islandSize.width + Self.islandClearance * 2
     }
 
     func contentHeight(historyCount: Int, showsTrim: Bool) -> CGFloat {

@@ -17,45 +17,91 @@ struct DownloadInputView: View {
     @State private var isHovering = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            PasteAwareTextField(
-                text: $text,
-                placeholder: "Paste a link from X, TikTok, Instagram, YouTube…",
-                onSubmit: onSubmit,
-                onPaste: onPaste,
-                onTab: onFocusHistory
-            )
-            .frame(height: 36)
+        if chrome.islandSize != nil {
+            islandBar
+        } else {
+            glassBar
+        }
+    }
 
-            if isDownloading {
-                HStack(spacing: 8) {
-                    if let progress {
-                        Text(progress, format: .percent.precision(.fractionLength(0)))
-                            .font(.system(size: 12, weight: .medium).monospacedDigit())
-                            .foregroundStyle(Color.primary.opacity(0.58))
-                            .contentTransition(.numericText())
-                    }
+    private var field: some View {
+        PasteAwareTextField(
+            text: $text,
+            placeholder: "Paste a link from X, TikTok, Instagram, YouTube…",
+            fontSize: chrome.islandSize == nil ? 21 : 17,
+            onSubmit: onSubmit,
+            onPaste: onPaste,
+            onTab: onFocusHistory
+        )
+    }
 
-                    CircularDownloadIndicator(progress: progress)
-                        .frame(width: 24, height: 24)
+    @ViewBuilder
+    private var progressIndicator: some View {
+        if isDownloading {
+            HStack(spacing: 8) {
+                if let progress {
+                    Text(progress, format: .percent.precision(.fractionLength(0)))
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .foregroundStyle(Color.primary.opacity(0.58))
+                        .contentTransition(.numericText())
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.9)))
-            }
 
-            InputSettingsButton(
-                folderName: folderName,
-                onChooseFolder: onChooseFolder,
-                onClearHistory: onClearHistory,
-                onOpenSettings: onOpenSettings
-            )
-            .opacity(isHovering ? 1 : 0)
-            .allowsHitTesting(isHovering)
-            .animation(.easeOut(duration: 0.14), value: isHovering)
+                CircularDownloadIndicator(progress: progress)
+                    .frame(width: 24, height: 24)
+            }
+            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+        }
+    }
+
+    private var settingsButton: some View {
+        InputSettingsButton(
+            folderName: folderName,
+            onChooseFolder: onChooseFolder,
+            onClearHistory: onClearHistory,
+            onOpenSettings: onOpenSettings
+        )
+        .opacity(isHovering ? 1 : 0)
+        .allowsHitTesting(isHovering)
+        .animation(.easeOut(duration: 0.14), value: isHovering)
+    }
+
+    private var glassBar: some View {
+        HStack(spacing: 12) {
+            field
+                .frame(height: 36)
+            progressIndicator
+            settingsButton
         }
         .padding(.leading, WindowMetrics.barTextInset)
         .padding(.trailing, WindowMetrics.barInset)
         .frame(width: WindowMetrics.contentWidth, height: WindowMetrics.barHeight)
         .modifier(BarChrome(chrome: chrome))
+        .onHover { isHovering = $0 }
+    }
+
+    /// The island sits in the middle of the bar, so the field takes the half to its left and the
+    /// progress and settings the half to its right. Nothing is drawn under the island itself.
+    private var islandBar: some View {
+        let height = chrome.barHeight
+        let half = (WindowMetrics.contentWidth - chrome.islandCutoutWidth) / 2
+        // The settings circle sits concentric with the end of the capsule.
+        let buttonInset = (height - WindowMetrics.barButtonSize) / 2
+        return HStack(spacing: 0) {
+            field
+                .frame(height: 24)
+                .padding(.leading, height / 2)
+                .frame(width: half, alignment: .leading)
+            Color.clear
+                .frame(width: chrome.islandCutoutWidth)
+            HStack(spacing: 12) {
+                Spacer(minLength: 0)
+                progressIndicator
+                settingsButton
+            }
+            .padding(.trailing, buttonInset)
+            .frame(width: half)
+        }
+        .frame(width: WindowMetrics.contentWidth, height: height)
         .onHover { isHovering = $0 }
     }
 }
