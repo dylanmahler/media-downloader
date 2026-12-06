@@ -246,7 +246,7 @@ struct ContentView: View {
         }
         // The text goes first, before the bar narrows onto it.
         withAnimation(.easeIn(duration: 0.08)) { inputAppeared = false }
-        withAnimation(.spring(response: 0.3, dampingFraction: 1).delay(0.06)) {
+        withAnimation(.spring(response: 0.26, dampingFraction: 1).delay(0.06)) {
             islandExpanded = false
         }
     }

@@ -100,14 +100,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func hideWindow() {
         guard let window, window.isVisible, pendingHide == nil else { return }
         presentation.close()
+        let delay = presentation.reduceMotion ? 0.1 : presentation.closeDuration
+        // The island bar ends as a black pill over the system's own island; it dissolves into it over the
+        // last beat rather than vanishing in one frame.
+        let dissolve = presentation.chrome.islandSize == nil ? 0 : 0.1
         let work = DispatchWorkItem { [weak self] in
-            self?.pendingHide = nil
-            window.orderOut(nil)
-            NSApp.hide(nil)
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = dissolve
+                window.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                guard let self, self.pendingHide != nil else { return }
+                self.pendingHide = nil
+                window.orderOut(nil)
+                window.alphaValue = 1
+                NSApp.hide(nil)
+            })
         }
         pendingHide = work
-        let delay = presentation.reduceMotion ? 0.1 : presentation.closeDuration
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay - dissolve, execute: work)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -134,6 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func presentWindow(activate: Bool) {
         pendingHide?.cancel()
         pendingHide = nil
+        window?.alphaValue = 1
         if NSApp.isHidden {
             NSApp.unhide(nil)
         }

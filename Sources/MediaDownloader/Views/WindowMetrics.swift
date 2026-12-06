@@ -117,7 +117,7 @@ final class WindowPresentation: ObservableObject {
     /// How long the close takes before the window is ordered out. The island close runs in two beats
     /// (the panel dissolves, then the bar retracts into the island), so it needs longer.
     var closeDuration: TimeInterval {
-        chrome.islandSize == nil ? 0.16 : 0.36
+        chrome.islandSize == nil ? 0.16 : 0.42
     }
 
     var reduceMotion: Bool {
