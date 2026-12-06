@@ -28,7 +28,7 @@ struct IslandPillView: View {
     static let downloadingSide: CGFloat = 52
     static let doneSide: CGFloat = 150
 
-    static func height(for island: CGSize) -> CGFloat { WindowChrome.wrappedHeight(island: island) }
+    static func height(for island: CGSize) -> CGFloat { (island.height * 1.35).rounded() }
     static func maxWidth(for island: CGSize) -> CGFloat { island.width + doneSide * 2 }
 
     private var height: CGFloat { Self.height(for: island) }
