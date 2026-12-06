@@ -3,6 +3,10 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
+    /// Reports the height the content needs, so the window can fit it instead of leaving dead space.
+    var onContentHeightChange: (CGFloat) -> Void = { _ in }
+    /// Hides the window and hands focus back to the previous app.
+    var onHide: () -> Void = {}
     @State private var inputAppeared = false
     @State private var trimAppeared = false
     @State private var historyAppeared = false
@@ -14,6 +18,8 @@ struct ContentView: View {
     @State private var copiedHistoryItemID: DownloadItem.ID?
     @State private var suppressHistoryHover = false
 
+    static let shadowInset: CGFloat = 40
+
     var body: some View {
         ZStack {
             Color.clear
@@ -23,61 +29,72 @@ struct ContentView: View {
             )
             .frame(width: 0, height: 0)
 
-            VStack(spacing: 12) {
-                DownloadInputView(
-                    text: $model.inputText,
-                    isDownloading: model.isDownloading,
-                    progress: model.downloadProgress,
-                    folderName: URL(fileURLWithPath: model.downloadFolderPath).lastPathComponent,
-                    onSubmit: model.submitInput,
-                    onPaste: model.handlePasteCandidate,
-                    onChooseFolder: model.chooseDownloadFolder,
-                    onClearHistory: model.clearHistory,
-                    onOpenSettings: model.showSettings,
-                    onFocusHistory: focusFirstHistoryItem
-                )
-                .opacity(inputAppeared ? 1 : 0)
-                .blur(radius: inputAppeared ? 0 : 7)
-
-                if let session = displayedTrimSession {
-                    VideoTrimPanelView(
-                        session: session,
-                        playbackCommand: trimPlaybackCommand,
-                        onClose: model.closeTrim,
-                        onCopy: model.copyActiveTrim,
-                        onSave: model.saveActiveTrim
+            GlassGroup(spacing: 0) {
+                VStack(spacing: 12) {
+                    DownloadInputView(
+                        text: $model.inputText,
+                        isDownloading: model.isDownloading,
+                        progress: model.downloadProgress,
+                        folderName: URL(fileURLWithPath: model.downloadFolderPath).lastPathComponent,
+                        onSubmit: model.submitInput,
+                        onPaste: model.handlePasteCandidate,
+                        onChooseFolder: model.chooseDownloadFolder,
+                        onClearHistory: model.clearHistory,
+                        onOpenSettings: model.showSettings,
+                        onFocusHistory: focusFirstHistoryItem
                     )
-                    .id(session.id)
-                    .opacity(trimAppeared ? 1 : 0)
-                    .scaleEffect(trimAppeared ? 1 : 0.985, anchor: .top)
-                    .blur(radius: trimAppeared ? 0 : 7)
-                    .offset(y: trimAppeared ? 0 : -8)
-                }
+                    .opacity(inputAppeared ? 1 : 0)
+                    .blur(radius: inputAppeared ? 0 : 7)
 
-                if !model.history.isEmpty {
-                    HistoryListView(
-                        items: model.history,
-                        onCopy: model.copyFile,
-                        onReveal: model.revealInFinder,
-                        onOpenSource: model.openSourceURL,
-                        onDelete: model.deleteHistoryItem,
-                        onEdit: model.editTrim,
-                        selectedIndex: keyboardScrollIndex,
-                        selectedItemID: selectedHistoryItem?.id,
-                        copiedItemID: copiedHistoryItemID,
-                        onMarkCopied: markHistoryItemCopied,
-                        onHoverItem: selectHistoryItemFromHover,
-                        suppressHoverHighlight: suppressHistoryHover
-                    )
-                    .opacity(historyAppeared ? 1 : 0)
-                    .scaleEffect(historyAppeared ? 1 : 0.985, anchor: .top)
-                    .blur(radius: historyAppeared ? 0 : 5)
-                    .offset(y: historyAppeared ? 0 : -8)
+                    if let session = displayedTrimSession {
+                        VideoTrimPanelView(
+                            session: session,
+                            playbackCommand: trimPlaybackCommand,
+                            onClose: model.closeTrim,
+                            onCopy: model.copyActiveTrim,
+                            onSave: model.saveActiveTrim
+                        )
+                        .id(session.id)
+                        .opacity(trimAppeared ? 1 : 0)
+                        .scaleEffect(trimAppeared ? 1 : 0.985, anchor: .top)
+                        .blur(radius: trimAppeared ? 0 : 7)
+                        .offset(y: trimAppeared ? 0 : -8)
+                    }
+
+                    if !model.history.isEmpty {
+                        HistoryListView(
+                            items: model.history,
+                            onCopy: model.copyFile,
+                            onReveal: model.revealInFinder,
+                            onOpenSource: model.openSourceURL,
+                            onDelete: model.deleteHistoryItem,
+                            onEdit: model.editTrim,
+                            selectedIndex: keyboardScrollIndex,
+                            selectedItemID: selectedHistoryItem?.id,
+                            copiedItemID: copiedHistoryItemID,
+                            onMarkCopied: markHistoryItemCopied,
+                            onHoverItem: selectHistoryItemFromHover,
+                            suppressHoverHighlight: suppressHistoryHover
+                        )
+                        .opacity(historyAppeared ? 1 : 0)
+                        .scaleEffect(historyAppeared ? 1 : 0.985, anchor: .top)
+                        .blur(radius: historyAppeared ? 0 : 5)
+                        .offset(y: historyAppeared ? 0 : -8)
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .padding(.top, 56)
-            .padding(.bottom, 56)
+            .frame(maxWidth: .infinity, alignment: .top)
+            // Room for the glass shadow around the edges, the same on every side.
+            .padding(.vertical, Self.shadowInset)
+            .fixedSize(horizontal: false, vertical: true)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { onContentHeightChange(proxy.size.height) }
+                        .onChange(of: proxy.size.height) { _, height in onContentHeightChange(height) }
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
         }
         .onAppear {
             installKeyboardRouter()
@@ -338,6 +355,17 @@ struct ContentView: View {
     }
 
     private func handleKeyboardEvent(_ event: NSEvent) -> Bool {
+        // Esc closes the trim panel first, then hides the window. The window routes keys before the
+        // text field's editor sees them, so this works while typing too.
+        if event.keyCode == 53, event.modifierFlags.shortcutModifiers.isEmpty {
+            if displayedTrimSession != nil {
+                model.closeTrim()
+            } else {
+                onHide()
+            }
+            return true
+        }
+
         if event.keyCode == 49, displayedTrimSession != nil {
             trimPlaybackCommand += 1
             return true
