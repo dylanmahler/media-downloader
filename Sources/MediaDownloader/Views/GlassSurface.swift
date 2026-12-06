@@ -126,9 +126,8 @@ enum IslandStyle {
         case panel
 
         /// The panel's glass is lifted lighter, like Siri's results; the bar stays dark.
-        /// The panel is clear Liquid Glass that lenses what is behind it; the bar is regular glass under
-        /// its near-solid black.
-        var isClear: Bool { self == .panel }
+        /// Both use regular glass, which blurs the page behind so the text stays readable, as Siri's does.
+        var isClear: Bool { false }
 
         /// The bar has no rim where it meets the island and the screen edge, only down its sides and bottom.
         var rimMask: LinearGradient {
@@ -142,19 +141,22 @@ enum IslandStyle {
             let stops: [Gradient.Stop]
             switch self {
             case .bar:
-                // Near-solid black, so the bar reads as the island stretched out; only the bottom edge softens.
+                // Measured from Siri's bar: black where it swallows the island, easing off below the text.
                 stops = [
                     .init(color: .black, location: 0),
-                    .init(color: .black, location: 0.7),
-                    .init(color: .black.opacity(0.92), location: 0.9),
-                    .init(color: .black.opacity(0.82), location: 1),
+                    .init(color: .black, location: 0.3),
+                    .init(color: .black.opacity(0.9), location: 0.6),
+                    .init(color: .black.opacity(0.78), location: 0.8),
+                    .init(color: .black.opacity(0.62), location: 1),
                 ]
             case .panel:
                 stops = [
-                    // Only a light shade so the rows' light text stays legible over a bright page.
-                    .init(color: .black.opacity(0.32), location: 0),
-                    .init(color: .black.opacity(0.22), location: 0.5),
-                    .init(color: .black.opacity(0.32), location: 1),
+                    // Measured from Siri's results: darkest under the bar, lighter further down, so the
+                    // light text reads over any page.
+                    .init(color: .black.opacity(0.62), location: 0),
+                    .init(color: .black.opacity(0.45), location: 0.25),
+                    .init(color: .black.opacity(0.32), location: 0.6),
+                    .init(color: .black.opacity(0.27), location: 1),
                 ]
             }
             return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)

@@ -150,7 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showsTrim: model.activeTrimSession != nil
             )
             let isIsland = presentation.chrome.islandSize != nil
-            window.level = isIsland ? .statusBar : .normal
+            // Island: above the system's own island, so the bar covers it the way Siri's does.
+            window.level = isIsland ? .screenSaver : .normal
             // The island surface is always black, so AppKit controls (the text field) need dark text colours.
             window.appearance = isIsland ? NSAppearance(named: .darkAqua) : nil
             window.setFrame(frame(forHeight: height, on: screen), display: false)

@@ -160,7 +160,8 @@ struct ContentView: View {
                             .offset(y: expanded ? -chrome.topInset : 0)
                         inputField
                             .opacity(inputAppeared ? 1 : 0)
-                            .scaleEffect(inputAppeared || !animates ? 1 : 0.96)
+                            // Like Siri, the text is there from the start and grows with the bar.
+                            .scaleEffect(inputAppeared || !animates ? 1 : 0.5)
                     }
                 }
                 .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !expanded))
@@ -203,18 +204,21 @@ struct ContentView: View {
             return
         }
 
-        let spring = Animation.spring(response: 0.38, dampingFraction: 0.84)
         let isIsland = chrome.islandSize != nil
+        // Island: one long, soft growth out of the island, as Siri's (it settles in about a second).
+        let spring = isIsland
+            ? Animation.spring(response: 0.7, dampingFraction: 0.92)
+            : Animation.spring(response: 0.38, dampingFraction: 0.84)
         DispatchQueue.main.async {
             guard transitionGeneration == generation else { return }
             withAnimation(spring) { islandExpanded = true }
-            withAnimation(spring.delay(isIsland ? 0.08 : 0)) { inputAppeared = true }
+            withAnimation(spring.delay(isIsland ? 0.03 : 0)) { inputAppeared = true }
             // Island: the panels resolve out of a blur once the bar has mostly landed, like Siri's results.
             let reveal = isIsland ? Animation.spring(response: 0.35, dampingFraction: 0.85) : spring
-            withAnimation(reveal.delay(isIsland ? 0.2 : 0.04)) {
+            withAnimation(reveal.delay(isIsland ? 0.38 : 0.04)) {
                 trimAppeared = displayedTrimSession != nil
             }
-            withAnimation(reveal.delay(isIsland ? 0.22 : 0.06)) { historyAppeared = true }
+            withAnimation(reveal.delay(isIsland ? 0.4 : 0.06)) { historyAppeared = true }
         }
     }
 
@@ -232,13 +236,14 @@ struct ContentView: View {
             }
             return
         }
-        // Island, the reverse of the open: the panels dissolve in place, then the bar retracts into the island.
+        // Island, as Siri's: all at once, the panels dissolve, the text fades early, and the bar shrinks
+        // in width and height back into the island.
         withAnimation(.easeIn(duration: 0.14)) {
             historyAppeared = false
             trimAppeared = false
         }
-        withAnimation(.easeIn(duration: 0.1).delay(0.08)) { inputAppeared = false }
-        withAnimation(.spring(response: 0.26, dampingFraction: 1).delay(0.1)) {
+        withAnimation(.easeIn(duration: 0.1)) { inputAppeared = false }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
             islandExpanded = false
         }
     }
