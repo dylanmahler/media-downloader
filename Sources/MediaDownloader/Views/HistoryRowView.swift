@@ -214,35 +214,71 @@ private struct ThumbnailView: View {
 }
 
 /// Starts one AppKit dragging session per gesture, carrying the file URL like a drag out of Finder.
+/// SwiftUI only tells us a drag began; the session itself starts from the next real mouse-dragged
+/// event, caught by a local event monitor, because AppKit needs that event to hand the drag off.
 final class FileDragSource: NSObject, NSDraggingSource {
-    private var isDragging = false
+    /// True while a row is being dragged out, so the window doesn't hide as the pointer leaves the app.
+    @MainActor static private(set) var isDragging = false
 
+    private var pending: (url: URL, image: NSImage)?
+    private var monitor: Any?
+    private var started = false
+
+    @MainActor
     func begin(fileURL: URL, image: NSImage) {
-        guard !isDragging,
-              let event = NSApp.currentEvent,
-              let view = event.window?.contentView ?? NSApp.keyWindow?.contentView
-        else { return }
+        guard !started, pending == nil else { return }
+        pending = (fileURL, image)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            guard let self else { return event }
+            if event.type == .leftMouseDragged, let pending = self.pending {
+                self.startSession(url: pending.url, image: pending.image, event: event)
+            } else if event.type == .leftMouseUp {
+                self.reset()
+            }
+            return event
+        }
+    }
 
-        isDragging = true
-        let item = NSDraggingItem(pasteboardWriter: fileURL as NSURL)
+    @MainActor
+    private func startSession(url: URL, image: NSImage, event: NSEvent) {
+        pending = nil
+        removeMonitor()
+        guard let view = event.window?.contentView else { return }
+
+        started = true
+        Self.isDragging = true
+        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
         let location = view.convert(event.locationInWindow, from: nil)
         let size = NSSize(width: 72, height: 54)
         item.setDraggingFrame(
             NSRect(x: location.x - size.width / 2, y: location.y - size.height / 2, width: size.width, height: size.height),
             contents: image
         )
-        view.beginDraggingSession(with: [item], event: event, source: self)
+        let session = view.beginDraggingSession(with: [item], event: event, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = true
     }
 
+    @MainActor
     func reset() {
-        isDragging = false
+        if !started {
+            pending = nil
+            removeMonitor()
+        }
+    }
+
+    private func removeMonitor() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? .copy : []
+        context == .outsideApplication ? [.copy, .generic] : []
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        isDragging = false
+        started = false
+        MainActor.assumeIsolated { Self.isDragging = false }
     }
 }

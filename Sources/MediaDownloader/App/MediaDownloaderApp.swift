@@ -56,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidResignActive(_ notification: Notification) {
+        // Dragging a row out into another app can deactivate this one mid-drag; keep the source window.
+        guard !FileDragSource.isDragging else { return }
         window?.orderOut(nil)
         setupWindow?.orderOut(nil)
     }
