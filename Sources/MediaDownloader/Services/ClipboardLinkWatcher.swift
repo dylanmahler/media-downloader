@@ -1,0 +1,88 @@
+import AppKit
+import Foundation
+
+/// Which copied links start a download on their own. Explicit hosts and paths only, so copying
+/// a profile, a search page or any other URL does nothing.
+enum CopiedLinkDetector {
+    static func mediaURL(from text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.contains(where: \.isWhitespace),
+              let components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              var host = components.host?.lowercased()
+        else { return nil }
+
+        for prefix in ["www.", "mobile.", "m."] where host.hasPrefix(prefix) {
+            host.removeFirst(prefix.count)
+        }
+        let parts = components.path.split(separator: "/").map(String.init)
+
+        let isMedia: Bool
+        switch host {
+        case "x.com", "twitter.com":
+            isMedia = parts.count >= 3 && parts[1] == "status"
+        case "tiktok.com":
+            isMedia = parts.count >= 3 && parts[1] == "video"
+        case "vm.tiktok.com", "vt.tiktok.com":
+            isMedia = parts.count == 1
+        case "instagram.com":
+            isMedia = parts.count >= 2 && ["p", "reel", "reels", "tv"].contains(parts[0])
+        case "youtube.com":
+            isMedia = (parts == ["watch"] && components.queryItems?.contains { $0.name == "v" } == true)
+                || (parts.count == 2 && parts[0] == "shorts")
+        case "youtu.be":
+            isMedia = parts.count == 1
+        case "soundcloud.com":
+            isMedia = parts.count == 2 && !["discover", "search", "you", "stream", "upload"].contains(parts[0])
+        default:
+            isMedia = false
+        }
+        return isMedia ? trimmed : nil
+    }
+}
+
+/// Polls the clipboard's change count (cheap) and reports newly copied media links.
+@MainActor
+final class ClipboardLinkWatcher {
+    private let pasteboard: NSPasteboard
+    private let onLink: (String) -> Void
+    private var lastChangeCount: Int
+    private var timer: Timer?
+
+    init(pasteboard: NSPasteboard = .general, onLink: @escaping (String) -> Void) {
+        self.pasteboard = pasteboard
+        self.onLink = onLink
+        lastChangeCount = pasteboard.changeCount
+    }
+
+    var isRunning: Bool { timer != nil }
+
+    func start() {
+        guard timer == nil else { return }
+        // Ignore whatever was already on the clipboard when watching starts.
+        lastChangeCount = pasteboard.changeCount
+        let timer = Timer(timeInterval: 0.75, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+        timer.tolerance = 0.25
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    func poll() {
+        guard pasteboard.changeCount != lastChangeCount else { return }
+        lastChangeCount = pasteboard.changeCount
+
+        // Files (including the app's own copy of a finished download) are never links.
+        guard pasteboard.types?.contains(.fileURL) != true,
+              let text = pasteboard.string(forType: .string),
+              let url = CopiedLinkDetector.mediaURL(from: text)
+        else { return }
+        onLink(url)
+    }
+}

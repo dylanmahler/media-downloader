@@ -21,6 +21,7 @@ Media Downloader lets you download, quickly copy, reveal, and trim videos from s
 - X/Twitter GIFs are detected automatically and saved as real `.gif` files (the MP4 is kept for preview and trimming; trims of a GIF export as GIF too).
 - Audio-only links (SoundCloud and similar) are saved as `.m4a` (the stream itself, not re-encoded), tagged with the track name and artist and with the cover art embedded; trims export as `.m4a` too.
 - Lives in the menu bar instead of the Dock: click the icon to show or hide the window, right-click for Settings, Check for Updates, About and Quit. The icon fills in while a download runs.
+- Copy a media link anywhere (X, TikTok, Instagram, YouTube, SoundCloud) and it downloads in the background, copies the result and notifies you. Toggle it with Auto-download Copied Links in the menu bar menu.
 - Choose and persist a custom download folder.
 - Check GitHub Releases for app updates from the settings menu.
 
