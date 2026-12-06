@@ -112,6 +112,31 @@ struct IslandCover: View {
     }
 }
 
+/// The black neck between the island and the bar hanging just below it, with concave fillets where it
+/// meets the bar's top edge, so the island reads as flowing down into the bar.
+struct IslandBridge: Shape {
+    let island: CGSize
+    /// The space between the screen's top edge and the bar.
+    let gap: CGFloat
+    static let fillet: CGFloat = 6
+
+    func path(in rect: CGRect) -> Path {
+        let r = Self.fillet
+        let left = r, right = r + island.width
+        var path = Path()
+        path.move(to: CGPoint(x: left, y: 0))
+        path.addLine(to: CGPoint(x: right, y: 0))
+        path.addLine(to: CGPoint(x: right, y: gap - r))
+        path.addQuadCurve(to: CGPoint(x: right + r, y: gap), control: CGPoint(x: right, y: gap))
+        path.addLine(to: CGPoint(x: right + r, y: gap + r))
+        path.addLine(to: CGPoint(x: 0, y: gap + r))
+        path.addLine(to: CGPoint(x: 0, y: gap))
+        path.addQuadCurve(to: CGPoint(x: left, y: gap - r), control: CGPoint(x: left, y: gap))
+        path.closeSubpath()
+        return path
+    }
+}
+
 enum IslandStyle {
     /// The veil stops this far inside the edge, and is softened by as much, so the glass rim stays clear.
     static let veilInset: CGFloat = 4

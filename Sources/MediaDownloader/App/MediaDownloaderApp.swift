@@ -198,6 +198,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .frame(width: Self.windowWidth)
         )
         contentView.sizingOptions = []
+        // The island window overlaps the camera housing; without this its content is laid out inside the
+        // housing's safe area and the bar slides off the top of the screen.
+        contentView.safeAreaRegions = []
 
         let window = SpotlightWindow(
             contentRect: NSRect(origin: .zero, size: windowSize),
@@ -321,7 +324,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pendingShrink = nil
 
         let screenHeight = window.screen?.frame.height ?? currentDisplayVisibleFrame().height
-        let target = min(ceil(height), screenHeight)
+        // Never shorter than the layout the chrome asks for, so the shadow below the panels is not cut off
+        // while a panel is still materialising.
+        let expected = presentation.chrome.contentHeight(
+            historyCount: model.history.count,
+            showsTrim: model.activeTrimSession != nil
+        )
+        let target = min(ceil(max(height, expected)), screenHeight)
         let apply = { [weak window] in
             guard let window, abs(window.frame.height - target) > 0.5 else { return }
             var frame = window.frame
