@@ -14,6 +14,7 @@ struct HistoryRowView: View {
     let onEdit: () -> Void
     let onHoverChange: (Bool) -> Void
     @State private var isHovering = false
+    @State private var fileDrag = FileDragSource()
 
     var body: some View {
         HStack(spacing: 14) {
@@ -57,12 +58,26 @@ struct HistoryRowView: View {
                 .fill(isKeyboardSelected ? Color.primary.opacity(0.055) : Color.clear)
         }
         .contentShape(Rectangle())
+        // Drag the row out as the file itself (the GIF when there is one) into Finder, Slack, Claude, etc.
+        // An AppKit dragging session puts a plain file URL on the pasteboard, which Chromium/Electron
+        // apps accept; SwiftUI's onDrag hands them an item provider they ignore.
+        .gesture(
+            DragGesture(minimumDistance: 4)
+                .onChanged { _ in startFileDrag() }
+                .onEnded { _ in fileDrag.reset() }
+        )
         .onHover {
             isHovering = $0
             onHoverChange($0)
         }
         .animation(.easeOut(duration: 0.12), value: isHovering)
         .animation(.easeOut(duration: 0.12), value: isKeyboardSelected)
+    }
+
+    private func startFileDrag() {
+        guard let url = item.dragFileURL else { return }
+        let thumbnail = item.thumbnailPath.flatMap(NSImage.init(contentsOfFile:))
+        fileDrag.begin(fileURL: url, image: thumbnail ?? NSWorkspace.shared.icon(forFile: url.path))
     }
 
     private func copyFile() {
@@ -195,5 +210,75 @@ private struct ThumbnailView: View {
     private var image: NSImage? {
         guard let path else { return nil }
         return NSImage(contentsOfFile: path)
+    }
+}
+
+/// Starts one AppKit dragging session per gesture, carrying the file URL like a drag out of Finder.
+/// SwiftUI only tells us a drag began; the session itself starts from the next real mouse-dragged
+/// event, caught by a local event monitor, because AppKit needs that event to hand the drag off.
+final class FileDragSource: NSObject, NSDraggingSource {
+    /// True while a row is being dragged out, so the window doesn't hide as the pointer leaves the app.
+    @MainActor static private(set) var isDragging = false
+
+    private var pending: (url: URL, image: NSImage)?
+    private var monitor: Any?
+    private var started = false
+
+    @MainActor
+    func begin(fileURL: URL, image: NSImage) {
+        guard !started, pending == nil else { return }
+        pending = (fileURL, image)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            guard let self else { return event }
+            if event.type == .leftMouseDragged, let pending = self.pending {
+                self.startSession(url: pending.url, image: pending.image, event: event)
+            } else if event.type == .leftMouseUp {
+                self.reset()
+            }
+            return event
+        }
+    }
+
+    @MainActor
+    private func startSession(url: URL, image: NSImage, event: NSEvent) {
+        pending = nil
+        removeMonitor()
+        guard let view = event.window?.contentView else { return }
+
+        started = true
+        Self.isDragging = true
+        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+        let location = view.convert(event.locationInWindow, from: nil)
+        let size = NSSize(width: 72, height: 54)
+        item.setDraggingFrame(
+            NSRect(x: location.x - size.width / 2, y: location.y - size.height / 2, width: size.width, height: size.height),
+            contents: image
+        )
+        let session = view.beginDraggingSession(with: [item], event: event, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = true
+    }
+
+    @MainActor
+    func reset() {
+        if !started {
+            pending = nil
+            removeMonitor()
+        }
+    }
+
+    private func removeMonitor() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? [.copy, .generic] : []
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        started = false
+        MainActor.assumeIsolated { Self.isDragging = false }
     }
 }

@@ -41,6 +41,11 @@ struct DownloadItem: Identifiable, Codable, Hashable {
         return filePath
     }
 
+    /// The file a history row drags out as, or nil if it has been moved or deleted.
+    var dragFileURL: URL? {
+        FileManager.default.fileExists(atPath: shareFilePath) ? URL(fileURLWithPath: shareFilePath) : nil
+    }
+
     var displayName: String {
         if !title.isEmpty {
             return title
