@@ -20,12 +20,15 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
 }
 
 /// Groups glass surfaces so neighbours blend as they move (macOS 26+); a plain stack before that.
+/// Off for the island chrome: in a container the glass is drawn by the container, so the panel's own
+/// opacity and blur can't fade it in and out.
 struct GlassGroup<Content: View>: View {
     let spacing: CGFloat
+    var isEnabled = true
     @ViewBuilder let content: Content
 
     var body: some View {
-        if #available(macOS 26, *) {
+        if #available(macOS 26, *), isEnabled {
             GlassEffectContainer(spacing: spacing) { content }
         } else {
             content

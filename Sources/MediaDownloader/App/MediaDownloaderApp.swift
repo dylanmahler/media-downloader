@@ -106,7 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.hide(nil)
         }
         pendingHide = work
-        let delay = presentation.reduceMotion ? 0.1 : WindowPresentation.closeDuration
+        let delay = presentation.reduceMotion ? 0.1 : presentation.closeDuration
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 

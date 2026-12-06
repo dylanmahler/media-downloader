@@ -33,7 +33,7 @@ struct ContentView: View {
             )
             .frame(width: 0, height: 0)
 
-            GlassGroup(spacing: 0) {
+            GlassGroup(spacing: 0, isEnabled: chrome.islandSize == nil) {
                 VStack(spacing: WindowMetrics.gap) {
                     inputBar
 
@@ -46,7 +46,13 @@ struct ContentView: View {
                             onSave: model.saveActiveTrim
                         )
                         .id(session.id)
-                        .modifier(EntranceEffect(shown: trimAppeared, animates: animates))
+                        .modifier(EntranceEffect(
+                            shown: trimAppeared,
+                            animates: animates,
+                            travel: chrome.islandSize == nil ? 12 : 0,
+                            blur: chrome.islandSize == nil ? 4 : 20,
+                            scale: chrome.islandSize == nil ? 0.97 : 0.98
+                        ))
                     }
 
                     if !model.history.isEmpty {
@@ -68,8 +74,10 @@ struct ContentView: View {
                         .modifier(EntranceEffect(
                             shown: historyAppeared,
                             animates: animates,
-                            // In island chrome the panel slides out from under the bar.
-                            travel: chrome.islandSize == nil ? 12 : 24
+                            // In island chrome the panel materialises in place under the bar, like Siri's results.
+                            travel: chrome.islandSize == nil ? 12 : 0,
+                            blur: chrome.islandSize == nil ? 4 : 20,
+                            scale: chrome.islandSize == nil ? 0.97 : 0.98
                         ))
                     }
                 }
@@ -196,10 +204,12 @@ struct ContentView: View {
             guard transitionGeneration == generation else { return }
             withAnimation(spring) { islandExpanded = true }
             withAnimation(spring.delay(isIsland ? 0.08 : 0)) { inputAppeared = true }
-            withAnimation(spring.delay(isIsland ? 0.1 : 0.04)) {
+            // Island: the panels resolve out of a blur once the bar has mostly landed, like Siri's results.
+            let reveal = isIsland ? Animation.spring(response: 0.35, dampingFraction: 0.85) : spring
+            withAnimation(reveal.delay(isIsland ? 0.2 : 0.04)) {
                 trimAppeared = displayedTrimSession != nil
             }
-            withAnimation(spring.delay(isIsland ? 0.12 : 0.06)) { historyAppeared = true }
+            withAnimation(reveal.delay(isIsland ? 0.22 : 0.06)) { historyAppeared = true }
         }
     }
 
@@ -209,13 +219,21 @@ struct ContentView: View {
         historySelectionIndex = nil
         keyboardScrollIndex = nil
         suppressHistoryHover = false
-        let fade = Animation.easeIn(duration: WindowPresentation.closeDuration * 0.7)
-        withAnimation(fade) {
+        guard chrome.islandSize != nil else {
+            withAnimation(.easeIn(duration: 0.11)) {
+                historyAppeared = false
+                trimAppeared = false
+                inputAppeared = false
+            }
+            return
+        }
+        // Island, the reverse of the open: the panels dissolve in place, then the bar retracts into the island.
+        withAnimation(.easeIn(duration: 0.14)) {
             historyAppeared = false
             trimAppeared = false
-            inputAppeared = false
         }
-        withAnimation(.spring(response: WindowPresentation.closeDuration * 1.6, dampingFraction: 1)) {
+        withAnimation(.easeIn(duration: 0.1).delay(0.08)) { inputAppeared = false }
+        withAnimation(.spring(response: 0.26, dampingFraction: 1).delay(0.1)) {
             islandExpanded = false
         }
     }
@@ -520,12 +538,14 @@ private struct EntranceEffect: ViewModifier {
     let shown: Bool
     let animates: Bool
     var travel: CGFloat = 12
+    var blur: CGFloat = 4
+    var scale: CGFloat = 0.97
 
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
-            .scaleEffect(shown || !animates ? 1 : 0.97, anchor: .top)
+            .scaleEffect(shown || !animates ? 1 : scale, anchor: .top)
             .offset(y: shown || !animates ? 0 : -travel)
-            .blur(radius: shown || !animates ? 0 : 4)
+            .blur(radius: shown || !animates ? 0 : blur)
     }
 }

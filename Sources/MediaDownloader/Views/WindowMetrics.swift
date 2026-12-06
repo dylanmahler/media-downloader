@@ -91,7 +91,11 @@ final class WindowPresentation: ObservableObject {
     /// Bumps on every open so the content replays its entrance.
     @Published private(set) var openCount = 0
 
-    static let closeDuration: TimeInterval = 0.16
+    /// How long the close takes before the window is ordered out. The island close runs in two beats
+    /// (the panel dissolves, then the bar retracts into the island), so it needs longer.
+    var closeDuration: TimeInterval {
+        chrome.islandSize == nil ? 0.16 : 0.36
+    }
 
     var reduceMotion: Bool {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
