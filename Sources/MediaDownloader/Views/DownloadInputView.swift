@@ -17,7 +17,7 @@ struct DownloadInputView: View {
         HStack(spacing: 12) {
             PasteAwareTextField(
                 text: $text,
-                placeholder: "Paste Instagram, X, or YouTube URL",
+                placeholder: "Paste a link from X, TikTok, Instagram, YouTube…",
                 onSubmit: onSubmit,
                 onPaste: onPaste,
                 onTab: onFocusHistory
