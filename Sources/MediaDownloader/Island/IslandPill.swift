@@ -13,18 +13,18 @@ final class IslandPillState: ObservableObject {
     @Published var progress: Double?
 }
 
-/// A black pill that grows out of the island, fused to the top edge like the island itself.
-/// Compact while downloading (icon on the left, percent on the right of the island);
-/// it drops a line lower to say what finished, then tucks back in.
+/// A dark floating capsule, styled like the window's island bubble, that grows out of the island and
+/// settles a small gap below it. Icon and ring on the left, percent on the right; when done it widens
+/// to say what finished, then tucks back into the island.
 struct IslandPillView: View {
     @ObservedObject var state: IslandPillState
     let island: CGSize
     let onOpen: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Width of each side beside the island.
-    static let ear: CGFloat = 44
-    static let labelHeight: CGFloat = 30
+    static let height: CGFloat = 44
+    /// Ring and icon sit this far from the capsule's end, so the ring is concentric with it.
+    static let inset: CGFloat = 6
 
     private var isShown: Bool { state.phase != .hidden }
     private var doneLabel: String? {
@@ -34,71 +34,64 @@ struct IslandPillView: View {
 
     private var size: CGSize {
         switch state.phase {
-        case .hidden:
-            return island
-        case .downloading:
-            return CGSize(width: island.width + Self.ear * 2, height: island.height)
-        case .done:
-            return CGSize(width: island.width + Self.ear * 2 + 72, height: island.height + Self.labelHeight)
+        case .hidden: return island
+        case .downloading: return CGSize(width: 132, height: Self.height)
+        case .done: return CGSize(width: 232, height: Self.height)
         }
     }
 
     var body: some View {
-        let shape = UnevenRoundedRectangle(
-            bottomLeadingRadius: min(size.height / 2, 22),
-            bottomTrailingRadius: min(size.height / 2, 22),
-            style: .continuous
-        )
+        let shape = Capsule(style: .continuous)
+        let topInset = island.height + WindowChrome.islandGap
 
         shape
-            .fill(.black)
+            .fill(isShown ? AnyShapeStyle(IslandStyle.fill) : AnyShapeStyle(Color.black))
             .frame(width: size.width, height: size.height)
-            .overlay(alignment: .top) { content }
+            .overlay { content }
             .clipShape(shape)
-            .shadow(color: .black.opacity(isShown ? 0.3 : 0), radius: 14, x: 0, y: 8)
+            .overlay { shape.strokeBorder(IslandStyle.rim, lineWidth: 1).opacity(isShown ? 1 : 0) }
+            .shadow(color: .black.opacity(isShown ? 0.35 : 0), radius: 18, x: 0, y: 10)
             .contentShape(shape)
             .onTapGesture(perform: onOpen)
+            .offset(y: isShown ? topInset : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.8), value: state.phase)
             .environment(\.colorScheme, .dark)
     }
 
     private var content: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ZStack {
-                    ProgressRing(progress: doneLabel != nil ? 1 : state.progress)
-                        .frame(width: 30, height: 30)
-                    AnimatedAppIcon(phase: iconPhase, size: 20)
-                }
-                .frame(width: Self.ear)
-
-                Spacer(minLength: island.width)
-
-                Group {
-                    if let progress = state.progress, doneLabel == nil {
-                        Text(progress, format: .percent.precision(.fractionLength(0)))
-                            .contentTransition(.numericText(value: progress))
-                    } else if doneLabel == nil {
-                        Text("…")
-                    }
-                }
-                .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.85))
-                .frame(width: Self.ear)
-                .animation(.easeOut(duration: 0.2), value: state.progress)
+        let ring = Self.height - Self.inset * 2
+        return HStack(spacing: 10) {
+            ZStack {
+                ProgressRing(progress: doneLabel != nil ? 1 : state.progress)
+                    .frame(width: ring, height: ring)
+                AnimatedAppIcon(phase: iconPhase, size: ring - 12)
             }
-            .frame(height: island.height)
 
             if let doneLabel {
                 Text(doneLabel)
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
-                    .frame(height: Self.labelHeight - 6)
-                    .transition(.opacity.combined(with: .offset(y: -6)))
+                    .lineLimit(1)
+                    .transition(.opacity.combined(with: .offset(x: -6)))
+            } else {
+                Spacer(minLength: 0)
+                Group {
+                    if let progress = state.progress {
+                        Text(progress, format: .percent.precision(.fractionLength(0)))
+                            .contentTransition(.numericText(value: progress))
+                    } else {
+                        Text("…")
+                    }
+                }
+                .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.85))
+                .animation(.easeOut(duration: 0.2), value: state.progress)
             }
         }
-        .padding(.horizontal, 4)
+        .padding(.leading, Self.inset)
+        .padding(.trailing, Self.height / 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .opacity(isShown ? 1 : 0)
     }
 
@@ -126,7 +119,7 @@ private struct ProgressRing: View {
     }
 }
 
-/// Owns the pill's window: a click-through-except-the-pill panel at the top of the screen with the island.
+/// Owns the pill's window: a panel at the top of the screen with the island, clear except for the pill.
 @MainActor
 final class IslandPillController {
     let state = IslandPillState()
@@ -187,7 +180,7 @@ final class IslandPillController {
     }
 
     private func makePanel(screen: NSScreen, island: CGSize) -> NSPanel {
-        let size = NSSize(width: 360, height: island.height + IslandPillView.labelHeight + 40)
+        let size = NSSize(width: 320, height: island.height + WindowChrome.islandGap + IslandPillView.height + 40)
         let left = screen.auxiliaryTopLeftArea?.width ?? (screen.frame.width - island.width) / 2
         let midX = screen.frame.minX + left + island.width / 2
         let frame = NSRect(x: midX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height)
