@@ -120,13 +120,22 @@ final class AppModel: ObservableObject {
         }
 
         guard !isCheckingForUpdates else { return }
+
+        // Dev and test builds have no version; comparing "0.0.0" against any release would offer to replace them.
+        guard let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              !currentVersion.isEmpty else {
+            if manual {
+                presentUpdateError(UpdateCheckError.unversionedBuild)
+            }
+            return
+        }
+
         isCheckingForUpdates = true
 
         Task { [weak self] in
             guard let self else { return }
 
             do {
-                let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
                 let result = try await updateChecker.check(currentVersion: currentVersion)
                 let downloadedUpdate: DownloadedUpdate?
 

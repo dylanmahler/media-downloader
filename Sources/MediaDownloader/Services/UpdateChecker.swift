@@ -19,6 +19,7 @@ enum UpdateCheckResult: Equatable {
 enum UpdateCheckError: LocalizedError {
     case invalidResponse
     case missingDownloadAsset
+    case unversionedBuild
 
     var errorDescription: String? {
         switch self {
@@ -26,6 +27,8 @@ enum UpdateCheckError: LocalizedError {
             return "Could not read the latest GitHub release."
         case .missingDownloadAsset:
             return "The latest GitHub release does not include a downloadable macOS app."
+        case .unversionedBuild:
+            return "This is a development build with no version number, so it can't compare itself to a release."
         }
     }
 }
@@ -34,8 +37,11 @@ struct UpdateChecker {
     private let latestReleaseURL: URL
     private let session: URLSession
 
+    /// This fork's own releases. Upstream releases lack the fork's features, so they must never be offered as updates.
+    static let defaultRepository = "dylanmahler/media-downloader"
+
     init(
-        repository: String = "pixel-point/media-downloader",
+        repository: String = UpdateChecker.defaultRepository,
         session: URLSession = .shared
     ) {
         latestReleaseURL = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
@@ -48,7 +54,14 @@ struct UpdateChecker {
         request.setValue("MediaDownloader", forHTTPHeaderField: "User-Agent")
 
         let (data, response) = try await session.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse, 200..<300 ~= httpResponse.statusCode else {
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw UpdateCheckError.invalidResponse
+        }
+        // GitHub answers 404 when the repository has no releases yet: nothing newer exists.
+        if httpResponse.statusCode == 404 {
+            return .upToDate
+        }
+        guard 200..<300 ~= httpResponse.statusCode else {
             throw UpdateCheckError.invalidResponse
         }
 
