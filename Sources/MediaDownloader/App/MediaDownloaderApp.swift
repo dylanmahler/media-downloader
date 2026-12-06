@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @main
@@ -10,7 +11,8 @@ enum MediaDownloaderApp {
         let delegate = AppDelegate()
         Self.delegate = delegate
         app.delegate = delegate
-        app.setActivationPolicy(.regular)
+        // Lives in the menu bar, not the Dock.
+        app.setActivationPolicy(.accessory)
         app.run()
     }
 }
@@ -28,8 +30,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self?.presentReadyWindow(activate: true)
     }
     private var hotKeyObserver: NSObjectProtocol?
+    private var statusItem: NSStatusItem?
+    private var downloadingObserver: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        installStatusItem()
         activationHotKey.registerActivationHotKey(preferences.hotKeyShortcut(for: .activateApp))
         hotKeyObserver = NotificationCenter.default.addObserver(
             forName: .mediaDownloaderHotKeysDidChange,
@@ -203,6 +208,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             width: min(860, max(760, visibleFrame.width - 32)),
             height: min(1060, max(760, visibleFrame.height - 24))
         )
+    }
+
+    private func installStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = item.button {
+            button.image = Self.statusImage(downloading: false)
+            button.toolTip = "Media Downloader"
+            button.target = self
+            button.action = #selector(statusItemClicked(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+        statusItem = item
+
+        // Fill the icon while a download is running.
+        downloadingObserver = model.$isDownloading
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] downloading in
+                self?.statusItem?.button?.image = Self.statusImage(downloading: downloading)
+            }
+    }
+
+    private static func statusImage(downloading: Bool) -> NSImage? {
+        let image = NSImage(
+            systemSymbolName: downloading ? "arrow.down.circle.fill" : "arrow.down.circle",
+            accessibilityDescription: downloading ? "Media Downloader, downloading" : "Media Downloader"
+        )
+        image?.isTemplate = true
+        return image
+    }
+
+    /// Click toggles the window; right-click (or Control/Option-click) opens the menu.
+    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+        let event = NSApp.currentEvent
+        let flags = event?.modifierFlags ?? []
+        if event?.type == .rightMouseUp || flags.contains(.control) || flags.contains(.option) {
+            showStatusMenu()
+            return
+        }
+
+        let visibleWindow = [window, setupWindow].compactMap { $0 }.first { $0.isVisible }
+        if let visibleWindow, NSApp.isActive {
+            visibleWindow.orderOut(nil)
+        } else {
+            presentReadyWindow(activate: true)
+        }
+    }
+
+    private func showStatusMenu() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Open Media Downloader", action: #selector(openFromMenu), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettingsFromMenu), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdatesFromMenu), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "About Media Downloader", action: #selector(showAboutFromMenu), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Media Downloader", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        statusItem?.menu = menu
+        statusItem?.button?.performClick(nil)
+        statusItem?.menu = nil
+    }
+
+    @objc private func openFromMenu() {
+        presentReadyWindow(activate: true)
+    }
+
+    @objc private func checkForUpdatesFromMenu() {
+        NSApp.activate(ignoringOtherApps: true)
+        model.checkForUpdates(manual: true)
+    }
+
+    @objc private func showAboutFromMenu() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(nil)
+    }
+
+    @objc private func openSettingsFromMenu() {
+        NSApp.activate(ignoringOtherApps: true)
+        model.showSettings()
     }
 
     private func updateActivationHotKey() {
