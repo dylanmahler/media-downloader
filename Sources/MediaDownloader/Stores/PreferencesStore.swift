@@ -24,6 +24,12 @@ final class PreferencesStore {
         }
     }
 
+    /// Download media links as soon as they're copied. On unless turned off.
+    var autoDownloadCopiedLinks: Bool {
+        get { defaults.object(forKey: "autoDownloadCopiedLinks") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "autoDownloadCopiedLinks") }
+    }
+
     func hotKeyShortcut(for action: HotKeyAction) -> HotKeyShortcut {
         let key = hotKeyKey(for: action)
         guard let data = defaults.data(forKey: key),

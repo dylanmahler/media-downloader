@@ -231,6 +231,32 @@ final class AppModel: ObservableObject {
         ClipboardService.copyFile(trimmedURL)
     }
 
+    private var copiedLinkQueue: [String] = []
+    /// Called with the finished status message for downloads started from a copied link.
+    var onCopiedLinkFinished: ((String, String) -> Void)?
+
+    /// A media link was copied anywhere on the Mac: download it in the background.
+    func downloadCopiedLink(_ url: String) {
+        guard !history.contains(where: { $0.sourceURL == url }), !copiedLinkQueue.contains(url) else { return }
+        copiedLinkQueue.append(url)
+        guard !isDownloading else { return }
+        Task { await drainCopiedLinks() }
+    }
+
+    private var isDrainingCopiedLinks = false
+
+    private func drainCopiedLinks() async {
+        guard !isDrainingCopiedLinks else { return }
+        isDrainingCopiedLinks = true
+        defer { isDrainingCopiedLinks = false }
+        while !isDownloading, !copiedLinkQueue.isEmpty {
+            let url = copiedLinkQueue.removeFirst()
+            await startDownloadIfNeeded(url)
+            let title = history.first(where: { $0.sourceURL == url })?.displayName ?? url
+            onCopiedLinkFinished?(title, statusMessage ?? "")
+        }
+    }
+
     private func startDownloadIfNeeded(_ rawURL: String) async {
         let sourceURL = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isDownloading else { return }
@@ -301,6 +327,11 @@ final class AppModel: ObservableObject {
 
         isDownloading = false
         downloadProgress = nil
+
+        // Links copied while a pasted download was running wait their turn.
+        if !copiedLinkQueue.isEmpty, !isDrainingCopiedLinks {
+            Task { await drainCopiedLinks() }
+        }
     }
 
     /// Best-effort: if conversion fails, the MP4 is still there and gets used instead.

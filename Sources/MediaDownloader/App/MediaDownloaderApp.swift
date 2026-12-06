@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import UserNotifications
 
 @main
 enum MediaDownloaderApp {
@@ -32,9 +33,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKeyObserver: NSObjectProtocol?
     private var statusItem: NSStatusItem?
     private var downloadingObserver: AnyCancellable?
+    private lazy var clipboardWatcher = ClipboardLinkWatcher { [weak self] url in
+        self?.model.downloadCopiedLink(url)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installStatusItem()
+        model.onCopiedLinkFinished = { [weak self] title, message in
+            self?.notify(title: message, body: title)
+        }
+        if preferences.autoDownloadCopiedLinks {
+            clipboardWatcher.start()
+        }
         model.updateYtDlp(manual: false)
         activationHotKey.registerActivationHotKey(preferences.hotKeyShortcut(for: .activateApp))
         hotKeyObserver = NotificationCenter.default.addObserver(
@@ -263,6 +273,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(withTitle: "Open Media Downloader", action: #selector(openFromMenu), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(openSettingsFromMenu), keyEquivalent: ",").target = self
+        let autoDownload = menu.addItem(
+            withTitle: "Auto-download Copied Links",
+            action: #selector(toggleAutoDownloadFromMenu),
+            keyEquivalent: ""
+        )
+        autoDownload.target = self
+        autoDownload.state = preferences.autoDownloadCopiedLinks ? .on : .off
         menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdatesFromMenu), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Update yt-dlp", action: #selector(updateYtDlpFromMenu), keyEquivalent: "").target = self
         menu.addItem(withTitle: "About Media Downloader", action: #selector(showAboutFromMenu), keyEquivalent: "").target = self
@@ -286,6 +303,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func updateYtDlpFromMenu() {
         presentReadyWindow(activate: true)
         model.updateYtDlp(manual: true)
+    }
+
+    @objc private func toggleAutoDownloadFromMenu() {
+        preferences.autoDownloadCopiedLinks.toggle()
+        if preferences.autoDownloadCopiedLinks {
+            clipboardWatcher.start()
+        } else {
+            clipboardWatcher.stop()
+        }
+    }
+
+    /// Background downloads finish without the window, so say so with a notification.
+    private func notify(title: String, body: String) {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
     }
 
     @objc private func showAboutFromMenu() {
