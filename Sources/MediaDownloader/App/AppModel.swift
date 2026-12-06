@@ -95,6 +95,22 @@ final class AppModel: ObservableObject {
         activeTrimSession = nil
     }
 
+    private let ytDlpUpdater = YtDlpUpdater()
+
+    /// Updates yt-dlp in the background. Daily on launch; `manual` forces it and reports the result.
+    func updateYtDlp(manual: Bool) {
+        if manual {
+            statusMessage = "Updating yt-dlp..."
+        }
+
+        Task {
+            let outcome = await ytDlpUpdater.update(force: manual)
+            // A quiet launch check only speaks up when it actually changed something.
+            guard manual || outcome.didUpdate, let message = outcome.message, !isDownloading else { return }
+            statusMessage = message
+        }
+    }
+
     func checkForUpdates(manual: Bool) {
         if !manual {
             guard !didRunAutomaticUpdateCheck else { return }
@@ -249,7 +265,10 @@ final class AppModel: ObservableObject {
                 statusMessage = "Downloaded and copied."
             }
         } catch {
-            statusMessage = error.localizedDescription
+            let message = error.localizedDescription
+            statusMessage = YtDlpUpdater.looksLikeOutdatedExtractor(message)
+                ? message + "\nThis often means yt-dlp is out of date. Right-click the menu bar icon and choose Update yt-dlp."
+                : message
         }
 
         isDownloading = false
