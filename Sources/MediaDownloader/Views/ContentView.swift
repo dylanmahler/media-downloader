@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var presentation: WindowPresentation
     /// Reports the height the content needs, so the window can fit it instead of leaving dead space.
     var onContentHeightChange: (CGFloat) -> Void = { _ in }
     /// Hides the window and hands focus back to the previous app.
@@ -10,6 +11,8 @@ struct ContentView: View {
     @State private var inputAppeared = false
     @State private var trimAppeared = false
     @State private var historyAppeared = false
+    /// Island chrome only: the black surface is the island's size until this springs it open.
+    @State private var islandExpanded = false
     @State private var displayedTrimSession: ActiveTrimSession?
     @State private var transitionGeneration = 0
     @State private var historySelectionIndex: Int?
@@ -18,7 +21,8 @@ struct ContentView: View {
     @State private var copiedHistoryItemID: DownloadItem.ID?
     @State private var suppressHistoryHover = false
 
-    static let shadowInset: CGFloat = 40
+    private var chrome: WindowChrome { presentation.chrome }
+    private var animates: Bool { !presentation.reduceMotion }
 
     var body: some View {
         ZStack {
@@ -30,21 +34,8 @@ struct ContentView: View {
             .frame(width: 0, height: 0)
 
             GlassGroup(spacing: 0) {
-                VStack(spacing: 12) {
-                    DownloadInputView(
-                        text: $model.inputText,
-                        isDownloading: model.isDownloading,
-                        progress: model.downloadProgress,
-                        folderName: URL(fileURLWithPath: model.downloadFolderPath).lastPathComponent,
-                        onSubmit: model.submitInput,
-                        onPaste: model.handlePasteCandidate,
-                        onChooseFolder: model.chooseDownloadFolder,
-                        onClearHistory: model.clearHistory,
-                        onOpenSettings: model.showSettings,
-                        onFocusHistory: focusFirstHistoryItem
-                    )
-                    .opacity(inputAppeared ? 1 : 0)
-                    .blur(radius: inputAppeared ? 0 : 7)
+                VStack(spacing: WindowMetrics.gap) {
+                    inputBar
 
                     if let session = displayedTrimSession {
                         VideoTrimPanelView(
@@ -55,10 +46,7 @@ struct ContentView: View {
                             onSave: model.saveActiveTrim
                         )
                         .id(session.id)
-                        .opacity(trimAppeared ? 1 : 0)
-                        .scaleEffect(trimAppeared ? 1 : 0.985, anchor: .top)
-                        .blur(radius: trimAppeared ? 0 : 7)
-                        .offset(y: trimAppeared ? 0 : -8)
+                        .modifier(EntranceEffect(shown: trimAppeared, animates: animates))
                     }
 
                     if !model.history.isEmpty {
@@ -74,18 +62,22 @@ struct ContentView: View {
                             copiedItemID: copiedHistoryItemID,
                             onMarkCopied: markHistoryItemCopied,
                             onHoverItem: selectHistoryItemFromHover,
-                            suppressHoverHighlight: suppressHistoryHover
+                            suppressHoverHighlight: suppressHistoryHover,
+                            chrome: chrome
                         )
-                        .opacity(historyAppeared ? 1 : 0)
-                        .scaleEffect(historyAppeared ? 1 : 0.985, anchor: .top)
-                        .blur(radius: historyAppeared ? 0 : 5)
-                        .offset(y: historyAppeared ? 0 : -8)
+                        .modifier(EntranceEffect(
+                            shown: historyAppeared,
+                            animates: animates,
+                            // In island chrome the panel slides out from under the bar.
+                            travel: chrome.islandSize == nil ? 12 : 24
+                        ))
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .top)
-            // Room for the glass shadow around the edges, the same on every side.
-            .padding(.vertical, Self.shadowInset)
+            // Room for the shadow around the surfaces, the same on every open side.
+            .padding(.top, chrome.topInset)
+            .padding(.bottom, WindowMetrics.shadowInset)
             .fixedSize(horizontal: false, vertical: true)
             .background {
                 GeometryReader { proxy in
@@ -96,23 +88,17 @@ struct ContentView: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
         }
+        .environment(\.colorScheme, chrome.islandSize == nil ? colorSchemeFromSystem : .dark)
         .onAppear {
             installKeyboardRouter()
-            runActivationAnimation()
-            focusInputField()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        .onChange(of: presentation.openCount) { _, _ in
             installKeyboardRouter()
-            runActivationAnimation()
+            runOpenAnimation()
             focusInputField()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            inputAppeared = false
-            trimAppeared = false
-            historyAppeared = false
-            historySelectionIndex = nil
-            keyboardScrollIndex = nil
-            suppressHistoryHover = false
+        .onChange(of: presentation.isOpen) { _, isOpen in
+            if !isOpen { runCloseAnimation() }
         }
         .onReceive(model.$activeTrimSession) { session in
             runTrimModeTransition(to: session)
@@ -130,6 +116,56 @@ struct ContentView: View {
         .animation(.easeOut(duration: 0.16), value: model.history)
     }
 
+    @Environment(\.colorScheme) private var colorSchemeFromSystem
+
+    private var inputField: some View {
+        DownloadInputView(
+            text: $model.inputText,
+            isDownloading: model.isDownloading,
+            progress: model.downloadProgress,
+            folderName: URL(fileURLWithPath: model.downloadFolderPath).lastPathComponent,
+            onSubmit: model.submitInput,
+            onPaste: model.handlePasteCandidate,
+            onChooseFolder: model.chooseDownloadFolder,
+            onClearHistory: model.clearHistory,
+            onOpenSettings: model.showSettings,
+            onFocusHistory: focusFirstHistoryItem,
+            chrome: chrome
+        )
+    }
+
+    @ViewBuilder
+    private var inputBar: some View {
+        if let island = chrome.islandSize {
+            // The island itself grows: same black, fused to the top edge, then the field fades in.
+            let expanded = islandExpanded || !animates
+            let bottomRadius = expanded ? WindowMetrics.barRadius : island.height / 2
+            let shape = UnevenRoundedRectangle(
+                bottomLeadingRadius: bottomRadius,
+                bottomTrailingRadius: bottomRadius,
+                style: .continuous
+            )
+            shape
+                .fill(LinearGradient(colors: [.black, .black, Color(white: 0.075)], startPoint: .top, endPoint: .bottom))
+                .frame(
+                    width: expanded ? WindowMetrics.contentWidth : island.width,
+                    height: expanded ? chrome.barHeight : island.height
+                )
+                // The field rides inside the growing surface and is clipped to it, so nothing spills past its edge.
+                .overlay(alignment: .top) {
+                    inputField
+                        .opacity(inputAppeared ? 1 : 0)
+                        .scaleEffect(inputAppeared || !animates ? 1 : 0.94, anchor: .top)
+                }
+                .clipShape(shape)
+                .shadow(color: .black.opacity(expanded ? 0.32 : 0), radius: 28, x: 0, y: 16)
+                .frame(width: WindowMetrics.contentWidth, height: chrome.barHeight, alignment: .top)
+        } else {
+            inputField
+                .modifier(EntranceEffect(shown: inputAppeared, animates: animates, travel: 0))
+        }
+    }
+
     private var selectedHistoryItem: DownloadItem? {
         guard let historySelectionIndex, model.history.indices.contains(historySelectionIndex) else {
             return nil
@@ -138,38 +174,55 @@ struct ContentView: View {
         return model.history[historySelectionIndex]
     }
 
-    private func runActivationAnimation() {
+    /// Open: the bar springs in (out of the island where there is one), then the panels follow a beat later.
+    private func runOpenAnimation() {
         let generation = nextTransitionGeneration()
         var transaction = Transaction()
         transaction.disablesAnimations = true
-
         withTransaction(transaction) {
+            islandExpanded = false
             inputAppeared = false
             trimAppeared = false
             historyAppeared = false
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
-            guard transitionGeneration == generation else { return }
+        guard animates else {
             withAnimation(.easeOut(duration: 0.18)) {
+                islandExpanded = true
                 inputAppeared = true
-            }
-        }
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            guard transitionGeneration == generation else { return }
-            if displayedTrimSession != nil {
-                withAnimation(.easeOut(duration: 0.22)) {
-                    trimAppeared = true
-                }
-            }
-        }
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + (displayedTrimSession == nil ? 0.12 : 0.22)) {
-            guard transitionGeneration == generation else { return }
-            withAnimation(.easeOut(duration: 0.22)) {
+                trimAppeared = displayedTrimSession != nil
                 historyAppeared = true
             }
+            return
+        }
+
+        let spring = Animation.spring(response: 0.38, dampingFraction: 0.84)
+        let isIsland = chrome.islandSize != nil
+        DispatchQueue.main.async {
+            guard transitionGeneration == generation else { return }
+            withAnimation(spring) { islandExpanded = true }
+            withAnimation(spring.delay(isIsland ? 0.08 : 0)) { inputAppeared = true }
+            withAnimation(spring.delay(isIsland ? 0.1 : 0.04)) {
+                trimAppeared = displayedTrimSession != nil
+            }
+            withAnimation(spring.delay(isIsland ? 0.12 : 0.06)) { historyAppeared = true }
+        }
+    }
+
+    /// Close: the quick reverse. The window orders out once it finishes.
+    private func runCloseAnimation() {
+        _ = nextTransitionGeneration()
+        historySelectionIndex = nil
+        keyboardScrollIndex = nil
+        suppressHistoryHover = false
+        let fade = Animation.easeIn(duration: WindowPresentation.closeDuration * 0.7)
+        withAnimation(fade) {
+            historyAppeared = false
+            trimAppeared = false
+            inputAppeared = false
+        }
+        withAnimation(.spring(response: WindowPresentation.closeDuration * 1.6, dampingFraction: 1)) {
+            islandExpanded = false
         }
     }
 
@@ -355,17 +408,6 @@ struct ContentView: View {
     }
 
     private func handleKeyboardEvent(_ event: NSEvent) -> Bool {
-        // Esc closes the trim panel first, then hides the window. The window routes keys before the
-        // text field's editor sees them, so this works while typing too.
-        if event.keyCode == 53, event.modifierFlags.shortcutModifiers.isEmpty {
-            if displayedTrimSession != nil {
-                model.closeTrim()
-            } else {
-                onHide()
-            }
-            return true
-        }
-
         if event.keyCode == 49, displayedTrimSession != nil {
             trimPlaybackCommand += 1
             return true
@@ -476,5 +518,20 @@ final class KeyboardEventRouter {
 
     func handle(_ event: NSEvent) -> Bool {
         handler?(event) ?? false
+    }
+}
+
+/// Fades and lifts a surface in; with Reduce Motion it only fades.
+private struct EntranceEffect: ViewModifier {
+    let shown: Bool
+    let animates: Bool
+    var travel: CGFloat = 12
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .scaleEffect(shown || !animates ? 1 : 0.97, anchor: .top)
+            .offset(y: shown || !animates ? 0 : -travel)
+            .blur(radius: shown || !animates ? 0 : 4)
     }
 }

@@ -12,6 +12,8 @@ struct DownloadInputView: View {
     let onClearHistory: () -> Void
     let onOpenSettings: () -> Void
     let onFocusHistory: () -> Void
+    /// In island chrome the bar's black surface is drawn by the window (it grows out of the island), so this adds none.
+    var chrome: WindowChrome = .glass
     @State private var isHovering = false
 
     var body: some View {
@@ -50,11 +52,23 @@ struct DownloadInputView: View {
             .allowsHitTesting(isHovering)
             .animation(.easeOut(duration: 0.14), value: isHovering)
         }
-        .padding(.leading, 20)
-        .padding(.trailing, 12)
-        .frame(width: 680, height: 64)
-        .glassSurface(Capsule(style: .continuous))
+        .padding(.leading, WindowMetrics.barTextInset)
+        .padding(.trailing, WindowMetrics.barInset)
+        .frame(width: WindowMetrics.contentWidth, height: WindowMetrics.barHeight)
+        .modifier(BarChrome(chrome: chrome))
         .onHover { isHovering = $0 }
+    }
+}
+
+private struct BarChrome: ViewModifier {
+    let chrome: WindowChrome
+
+    func body(content: Content) -> some View {
+        if let island = chrome.islandSize {
+            content.padding(.top, island.height)
+        } else {
+            content.glassSurface(Capsule(style: .continuous))
+        }
     }
 }
 
@@ -68,8 +82,8 @@ private struct InputSettingsButton: View {
         Button(action: showMenu) {
             Image(systemName: "gearshape")
                 .font(.system(size: 16, weight: .medium))
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
+                .frame(width: WindowMetrics.barButtonSize, height: WindowMetrics.barButtonSize)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(Color.primary.opacity(0.58))

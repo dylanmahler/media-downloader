@@ -105,10 +105,15 @@ final class PastingTextField: NSTextField {
 
     func setAdaptivePlaceholder(_ value: String) {
         adaptivePlaceholder = value
+        // Resolve the colour against this field's own appearance, which can differ from the app's (island chrome is dark).
+        var color = NSColor.labelColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            color = NSColor(cgColor: NSColor.labelColor.withAlphaComponent(0.62).cgColor) ?? .labelColor
+        }
         placeholderAttributedString = NSAttributedString(
             string: value,
             attributes: [
-                .foregroundColor: NSColor.labelColor.withAlphaComponent(0.62),
+                .foregroundColor: color,
                 .font: NSFont.systemFont(ofSize: 21, weight: .regular)
             ]
         )

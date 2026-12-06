@@ -1,0 +1,105 @@
+import AppKit
+import SwiftUI
+
+/// One source for the window's geometry. Corners nest: each inner radius is the outer radius minus the inset between them.
+enum WindowMetrics {
+    static let contentWidth: CGFloat = 680
+    /// Room around the surfaces for their shadow, the same on every open side.
+    static let shadowInset: CGFloat = 40
+
+    static let barHeight: CGFloat = 64
+    static let barRadius: CGFloat = barHeight / 2
+    /// The settings button sits this far from the bar's edge, so its circle is concentric with the capsule's end.
+    static let barInset: CGFloat = 12
+    static let barButtonSize: CGFloat = barHeight - barInset * 2
+    static let barTextInset: CGFloat = 24
+
+    static let panelRadius: CGFloat = 24
+    static let panelPadding: CGFloat = 8
+    /// The gap between bar, trim panel and history matches the panel padding.
+    static let gap: CGFloat = panelPadding
+
+    static let rowRadius: CGFloat = panelRadius - panelPadding
+    static let rowPadding: CGFloat = 8
+    static let rowHeight: CGFloat = 72
+    static let thumbnailRadius: CGFloat = rowRadius - rowPadding
+    static let thumbnailHeight: CGFloat = rowHeight - rowPadding * 2
+    static let visibleRowLimit = 4
+
+    static let trimPanelHeight: CGFloat = 520
+
+    static func historyPanelHeight(itemCount: Int) -> CGFloat {
+        let visible = min(max(itemCount, 1), visibleRowLimit)
+        // With more rows than fit, the last one peeks to show the list scrolls.
+        let peek: CGFloat = itemCount > visibleRowLimit ? rowPadding / 2 : 0
+        return CGFloat(visible) * rowHeight + panelPadding * 2 - peek
+    }
+}
+
+/// How the window is drawn on the current screen.
+enum WindowChrome: Equatable {
+    /// Liquid Glass (frosted material before macOS 26), floating below the menu bar.
+    case glass
+    /// A black surface fused to the top edge that grows out of the screen's island.
+    case island(CGSize)
+
+    var islandSize: CGSize? {
+        if case .island(let size) = self { return size }
+        return nil
+    }
+
+    /// The cut-out at the top of the screen, if it has one.
+    static func forScreen(_ screen: NSScreen?) -> WindowChrome {
+        guard let screen, let size = islandSize(of: screen) else { return .glass }
+        return .island(size)
+    }
+
+    static func islandSize(of screen: NSScreen) -> CGSize? {
+        let height = screen.safeAreaInsets.top
+        let left = screen.auxiliaryTopLeftArea
+        let right = screen.auxiliaryTopRightArea
+        guard height > 0, let left, let right, !left.isEmpty, !right.isEmpty else { return nil }
+        let width = screen.frame.width - left.width - right.width
+        guard width > 0 else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    /// Height of the bar including the part under the island.
+    var barHeight: CGFloat {
+        WindowMetrics.barHeight + (islandSize?.height ?? 0)
+    }
+
+    var topInset: CGFloat {
+        islandSize == nil ? WindowMetrics.shadowInset : 0
+    }
+
+    func contentHeight(historyCount: Int, showsTrim: Bool) -> CGFloat {
+        var height = topInset + barHeight + WindowMetrics.shadowInset
+        if showsTrim { height += WindowMetrics.gap + WindowMetrics.trimPanelHeight }
+        if historyCount > 0 { height += WindowMetrics.gap + WindowMetrics.historyPanelHeight(itemCount: historyCount) }
+        return height
+    }
+}
+
+/// What the app delegate tells the content: which chrome to draw and whether it is opening or closing.
+final class WindowPresentation: ObservableObject {
+    @Published var chrome: WindowChrome = .glass
+    @Published private(set) var isOpen = false
+    /// Bumps on every open so the content replays its entrance.
+    @Published private(set) var openCount = 0
+
+    static let closeDuration: TimeInterval = 0.16
+
+    var reduceMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    func open() {
+        isOpen = true
+        openCount += 1
+    }
+
+    func close() {
+        isOpen = false
+    }
+}

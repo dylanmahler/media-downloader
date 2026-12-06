@@ -13,10 +13,9 @@ struct HistoryListView: View {
     let onMarkCopied: (DownloadItem.ID) -> Void
     let onHoverItem: (DownloadItem.ID) -> Void
     let suppressHoverHighlight: Bool
-    @State private var viewport = HistoryKeyboardViewport(visibleRowLimit: 4)
-    private let rowHeight: CGFloat = 74
-    private let verticalPadding: CGFloat = 20
-    private let visibleRowLimit = 4
+    var chrome: WindowChrome = .glass
+    @State private var viewport = HistoryKeyboardViewport(visibleRowLimit: WindowMetrics.visibleRowLimit)
+    private let rowHeight = WindowMetrics.rowHeight
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -43,8 +42,7 @@ struct HistoryListView: View {
                         .id(item.id)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(WindowMetrics.panelPadding)
             }
             .scrollIndicators(.hidden)
             .onChange(of: selectedIndex) { _, index in
@@ -54,16 +52,10 @@ struct HistoryListView: View {
                 viewport.clamp(itemCount: items.count)
             }
         }
-        .frame(width: 680)
-        .frame(height: panelHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .glassSurface(RoundedRectangle(cornerRadius: 24, style: .continuous))
-    }
-
-    private var panelHeight: CGFloat {
-        let visibleCount = min(max(items.count, 1), 4)
-        let cappedListAdjustment: CGFloat = items.count > 4 ? 4 : 0
-        return CGFloat(visibleCount) * rowHeight + verticalPadding - cappedListAdjustment
+        .frame(width: WindowMetrics.contentWidth)
+        .frame(height: WindowMetrics.historyPanelHeight(itemCount: items.count))
+        .clipShape(RoundedRectangle(cornerRadius: WindowMetrics.panelRadius, style: .continuous))
+        .chromeSurface(chrome, RoundedRectangle(cornerRadius: WindowMetrics.panelRadius, style: .continuous))
     }
 
     private func scrollIfNeeded(to index: Int?, proxy: ScrollViewProxy) {
@@ -77,11 +69,11 @@ struct HistoryListView: View {
     }
 
     private var rowTopAnchorY: CGFloat {
-        10 / rowHeight
+        WindowMetrics.panelPadding / rowHeight
     }
 
     private var rowBottomAnchorY: CGFloat {
-        1 - 10 / rowHeight
+        1 - WindowMetrics.panelPadding / rowHeight
     }
 
 }
