@@ -39,6 +39,7 @@ actor MediaDownloaderService {
             "--print", "after_move:%(filepath)s",
             "--print", "after_move:\(Self.metadataPrefix)%(extractor_key)s\t%(url,formats.-1.url,webpage_url)s",
             "--print", "after_move:\(Self.videoCodecPrefix)%(vcodec)s",
+            "--print", "after_move:\(Self.audioTagsPrefix)%(.{title,artist,uploader,creator,album,genre,upload_date,thumbnail})j",
             "--print", "after_move:%(title)s",
             sourceURL
         ]
@@ -52,7 +53,8 @@ actor MediaDownloaderService {
         let filePath = lines.first(where: { $0.hasPrefix("/") && fileManager.fileExists(atPath: $0) })
         let fileURL = try filePath.map(URL.init(fileURLWithPath:)) ?? newestMediaFile(in: destinationFolder, after: startDate)
         let title = lines.last(where: {
-            !$0.hasPrefix("/") && !$0.hasPrefix(Self.metadataPrefix) && !$0.hasPrefix(Self.videoCodecPrefix)
+            !$0.hasPrefix("/") && !$0.hasPrefix(Self.metadataPrefix)
+                && !$0.hasPrefix(Self.videoCodecPrefix) && !$0.hasPrefix(Self.audioTagsPrefix)
         }) ?? fileURL.deletingPathExtension().lastPathComponent
         let isAnimatedGIF = lines
             .first(where: { $0.hasPrefix(Self.metadataPrefix) })
@@ -62,8 +64,11 @@ actor MediaDownloaderService {
             .map { Self.isAudioOnly(videoCodecLine: $0) } ?? false
 
         if isAudioOnly {
-            let audio = try await extractAudio(from: fileURL)
-            return DownloadResult(fileURL: audio.m4a, title: title, mp3URL: audio.mp3)
+            let tags = lines
+                .first(where: { $0.hasPrefix(Self.audioTagsPrefix) })
+                .flatMap { Self.audioTags(line: $0) } ?? AudioTags(title: title)
+            let audio = try await extractAudio(from: fileURL, tags: tags)
+            return DownloadResult(fileURL: audio.m4a, title: title, mp3URL: audio.mp3, artworkURL: audio.artwork)
         }
 
         return DownloadResult(fileURL: fileURL, title: title, isAnimatedGIF: isAnimatedGIF)
@@ -77,39 +82,136 @@ actor MediaDownloaderService {
         videoCodecLine.dropFirst(videoCodecPrefix.count).lowercased() == "none"
     }
 
-    nonisolated static func m4aArguments(sourceURL: URL, outputURL: URL, reencode: Bool) -> [String] {
+    nonisolated static let audioTagsPrefix = "MDL-AUDIO:"
+
+    struct AudioTags: Decodable, Equatable {
+        var title: String?
+        var artist: String?
+        var uploader: String?
+        var creator: String?
+        var album: String?
+        var genre: String?
+        var upload_date: String?
+        var thumbnail: String?
+
+        var artistName: String? { [artist, creator, uploader].compactMap { $0 }.first { !$0.isEmpty } }
+        var year: String? { upload_date.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil } }
+        var artworkURL: URL? {
+            thumbnail.flatMap(URL.init(string:)).flatMap { ["http", "https"].contains($0.scheme?.lowercased()) ? $0 : nil }
+        }
+    }
+
+    nonisolated static func audioTags(line: String) -> AudioTags? {
+        let json = line.dropFirst(audioTagsPrefix.count)
+        return try? JSONDecoder().decode(AudioTags.self, from: Data(json.utf8))
+    }
+
+    nonisolated static func metadataArguments(_ tags: AudioTags) -> [String] {
+        let pairs: [(String, String?)] = [
+            ("title", tags.title),
+            ("artist", tags.artistName),
+            ("album", tags.album),
+            ("genre", tags.genre),
+            ("date", tags.year)
+        ]
+        return pairs.flatMap { key, value -> [String] in
+            guard let value, !value.isEmpty else { return [] }
+            return ["-metadata", "\(key)=\(value)"]
+        }
+    }
+
+    private nonisolated static func coverInputArguments(sourceURL: URL, coverURL: URL?) -> [String] {
+        var arguments = ["ffmpeg", "-y", "-i", sourceURL.path]
+        if let coverURL {
+            arguments += ["-i", coverURL.path, "-map", "0:a:0", "-map", "1:v:0", "-c:v", "mjpeg", "-disposition:v:0", "attached_pic"]
+        } else {
+            arguments += ["-map", "0:a:0"]
+        }
+        return arguments
+    }
+
+    nonisolated static func m4aArguments(
+        sourceURL: URL,
+        coverURL: URL? = nil,
+        tags: AudioTags = AudioTags(),
+        outputURL: URL,
+        reencode: Bool
+    ) -> [String] {
         let codec = reencode ? ["-c:a", "aac", "-b:a", "256k"] : ["-c:a", "copy"]
-        return ["ffmpeg", "-y", "-i", sourceURL.path, "-vn"] + codec + ["-movflags", "+faststart", outputURL.path]
+        return coverInputArguments(sourceURL: sourceURL, coverURL: coverURL)
+            + codec + metadataArguments(tags) + ["-movflags", "+faststart", outputURL.path]
     }
 
-    nonisolated static func mp3Arguments(sourceURL: URL, outputURL: URL) -> [String] {
-        ["ffmpeg", "-y", "-i", sourceURL.path, "-vn", "-c:a", "libmp3lame", "-q:a", "2", outputURL.path]
+    nonisolated static func mp3Arguments(
+        sourceURL: URL,
+        coverURL: URL? = nil,
+        tags: AudioTags = AudioTags(),
+        outputURL: URL
+    ) -> [String] {
+        coverInputArguments(sourceURL: sourceURL, coverURL: coverURL)
+            + ["-c:a", "libmp3lame", "-q:a", "2", "-id3v2_version", "3"]
+            + metadataArguments(tags) + [outputURL.path]
     }
 
-    /// yt-dlp wraps audio-only downloads in an MP4 with no picture. Save them as .m4a and .mp3 instead.
-    private func extractAudio(from sourceURL: URL) async throws -> (m4a: URL, mp3: URL?) {
+    /// yt-dlp wraps audio-only downloads in an MP4 with no picture. Save them as .m4a and .mp3
+    /// instead, tagged with the track name and artist and with the cover art embedded when there is one.
+    private func extractAudio(from sourceURL: URL, tags: AudioTags) async throws -> (m4a: URL, mp3: URL?, artwork: URL?) {
         let base = sourceURL.deletingPathExtension()
         let m4aURL = base.appendingPathExtension("m4a")
         let mp3URL = base.appendingPathExtension("mp3")
+        let coverURL = await downloadArtwork(tags.artworkURL)
 
-        do {
-            _ = try await runProcess(
-                executable: "/usr/bin/env",
-                arguments: Self.m4aArguments(sourceURL: sourceURL, outputURL: m4aURL, reencode: false)
-            )
-        } catch {
-            _ = try await runProcess(
-                executable: "/usr/bin/env",
-                arguments: Self.m4aArguments(sourceURL: sourceURL, outputURL: m4aURL, reencode: true)
-            )
+        // Try with artwork first, then without it; copy the AAC stream before falling back to re-encoding.
+        let covers: [URL?] = coverURL == nil ? [nil] : [coverURL, nil]
+        var m4aDone = false
+        var lastError: Error?
+        for cover in covers where !m4aDone {
+            for reencode in [false, true] where !m4aDone {
+                do {
+                    _ = try await runProcess(
+                        executable: "/usr/bin/env",
+                        arguments: Self.m4aArguments(sourceURL: sourceURL, coverURL: cover, tags: tags, outputURL: m4aURL, reencode: reencode)
+                    )
+                    m4aDone = true
+                } catch {
+                    lastError = error
+                }
+            }
+        }
+        if !m4aDone, let lastError {
+            throw lastError
         }
 
-        let mp3 = try? await runProcess(
-            executable: "/usr/bin/env",
-            arguments: Self.mp3Arguments(sourceURL: sourceURL, outputURL: mp3URL)
-        )
+        var mp3Done = false
+        for cover in covers where !mp3Done {
+            mp3Done = (try? await runProcess(
+                executable: "/usr/bin/env",
+                arguments: Self.mp3Arguments(sourceURL: sourceURL, coverURL: cover, tags: tags, outputURL: mp3URL)
+            )) != nil
+        }
+
         try? fileManager.removeItem(at: sourceURL)
-        return (m4aURL, mp3 == nil ? nil : mp3URL)
+        return (m4aURL, mp3Done ? mp3URL : nil, coverURL)
+    }
+
+    /// Best-effort: saves the cover to a temporary file, or returns nil.
+    private func downloadArtwork(_ url: URL?) async -> URL? {
+        guard let url else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        guard
+            let (data, response) = try? await URLSession.shared.data(for: request),
+            (response as? HTTPURLResponse)?.statusCode == 200,
+            !data.isEmpty
+        else {
+            return nil
+        }
+
+        let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
+        let coverURL = fileManager.temporaryDirectory
+            .appendingPathComponent("MediaDownloader-cover-\(UUID().uuidString)")
+            .appendingPathExtension(ext)
+        return (try? data.write(to: coverURL)) == nil ? nil : coverURL
     }
 
     /// X serves GIFs as MP4s from `video.twimg.com/tweet_video/…`; real videos use

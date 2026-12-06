@@ -7,4 +7,6 @@ struct DownloadResult {
     var isAnimatedGIF: Bool = false
     /// MP3 saved next to the .m4a at `fileURL` for audio-only sources such as SoundCloud.
     var mp3URL: URL? = nil
+    /// Temporary cover-art file for audio downloads; used for the history thumbnail.
+    var artworkURL: URL? = nil
 }

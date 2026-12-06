@@ -37,6 +37,36 @@ actor ThumbnailGenerator {
         return outputURL
     }
 
+    /// Stores cover art (for audio downloads) as the history thumbnail.
+    func thumbnailPath(forArtwork imageURL: URL, named mediaURL: URL) throws -> URL {
+        let outputURL = try thumbnailDirectory()
+            .appendingPathComponent(mediaURL.deletingPathExtension().lastPathComponent)
+            .appendingPathExtension("jpg")
+
+        guard
+            let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil),
+            let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 480
+            ] as CFDictionary)
+        else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+
+        CGImageDestinationAddImage(destination, cgImage, [
+            kCGImageDestinationLossyCompressionQuality: 0.85
+        ] as CFDictionary)
+        CGImageDestinationFinalize(destination)
+        try data.write(to: outputURL, options: .atomic)
+        return outputURL
+    }
+
     private func thumbnailDirectory() throws -> URL {
         let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)

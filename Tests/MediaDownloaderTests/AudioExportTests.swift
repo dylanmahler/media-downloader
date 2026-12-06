@@ -17,7 +17,8 @@ final class AudioExportTests: XCTestCase {
             outputURL: URL(fileURLWithPath: "/tmp/song.m4a"),
             reencode: false
         )
-        XCTAssertTrue(arguments.contains("-vn"))
+        XCTAssertEqual(arguments.firstIndex(of: "-map").map { arguments[$0 + 1] }, "0:a:0")
+        XCTAssertFalse(arguments.contains("1:v:0"))
         XCTAssertEqual(arguments.firstIndex(of: "-c:a").map { arguments[$0 + 1] }, "copy")
         XCTAssertEqual(arguments.last, "/tmp/song.m4a")
     }
@@ -59,5 +60,51 @@ final class AudioExportTests: XCTestCase {
         let item = try JSONDecoder().decode(DownloadItem.self, from: Data(json.utf8))
         XCTAssertNil(item.mp3Path)
         XCTAssertFalse(item.isAudio)
+    }
+
+    func testParsesAudioTagsFromYtDlpJSON() throws {
+        let line = MediaDownloaderService.audioTagsPrefix
+            + #"{"title": "Flickermood", "artist": null, "uploader": "Forss", "genre": "Electronic", "upload_date": "20070922", "thumbnail": "https://i1.sndcdn.com/artworks-1-original.jpg"}"#
+        let tags = try XCTUnwrap(MediaDownloaderService.audioTags(line: line))
+        XCTAssertEqual(tags.title, "Flickermood")
+        XCTAssertEqual(tags.artistName, "Forss")
+        XCTAssertEqual(tags.year, "2007")
+        XCTAssertEqual(tags.artworkURL?.host, "i1.sndcdn.com")
+    }
+
+    func testRejectsNonWebArtworkAndMalformedJSON() {
+        XCTAssertNil(MediaDownloaderService.AudioTags(thumbnail: "file:///etc/hosts").artworkURL)
+        XCTAssertNil(MediaDownloaderService.audioTags(line: MediaDownloaderService.audioTagsPrefix + "NA"))
+    }
+
+    func testMetadataArgumentsSkipEmptyValues() {
+        let tags = MediaDownloaderService.AudioTags(title: "Song", artist: "", uploader: "Uploader", upload_date: "20240101")
+        XCTAssertEqual(
+            MediaDownloaderService.metadataArguments(tags),
+            ["-metadata", "title=Song", "-metadata", "artist=Uploader", "-metadata", "date=2024"]
+        )
+    }
+
+    func testCoverArtIsEmbeddedAsAttachedPicture() {
+        let cover = URL(fileURLWithPath: "/tmp/cover.jpg")
+        let tags = MediaDownloaderService.AudioTags(title: "Song", artist: "Artist")
+        let m4a = MediaDownloaderService.m4aArguments(
+            sourceURL: URL(fileURLWithPath: "/tmp/song.mp4"), coverURL: cover, tags: tags,
+            outputURL: URL(fileURLWithPath: "/tmp/song.m4a"), reencode: false
+        )
+        let mp3 = MediaDownloaderService.mp3Arguments(
+            sourceURL: URL(fileURLWithPath: "/tmp/song.mp4"), coverURL: cover, tags: tags,
+            outputURL: URL(fileURLWithPath: "/tmp/song.mp3")
+        )
+
+        for arguments in [m4a, mp3] {
+            XCTAssertTrue(arguments.contains(cover.path))
+            XCTAssertTrue(arguments.contains("1:v:0"))
+            XCTAssertEqual(arguments.firstIndex(of: "-c:v").map { arguments[$0 + 1] }, "mjpeg")
+            XCTAssertEqual(arguments.firstIndex(of: "-disposition:v:0").map { arguments[$0 + 1] }, "attached_pic")
+            XCTAssertTrue(arguments.contains("title=Song"))
+            XCTAssertTrue(arguments.contains("artist=Artist"))
+        }
+        XCTAssertEqual(mp3.firstIndex(of: "-id3v2_version").map { mp3[$0 + 1] }, "3")
     }
 }

@@ -217,7 +217,13 @@ final class AppModel: ObservableObject {
 
         do {
             let result = try await downloader.download(sourceURL: sourceURL, destinationFolder: preferences.downloadFolder)
-            let thumbnailPath = try? await thumbnailGenerator.thumbnailPath(for: result.fileURL)
+            let thumbnailPath: URL?
+            if let artworkURL = result.artworkURL {
+                thumbnailPath = try? await thumbnailGenerator.thumbnailPath(forArtwork: artworkURL, named: result.fileURL)
+                try? FileManager.default.removeItem(at: artworkURL)
+            } else {
+                thumbnailPath = try? await thumbnailGenerator.thumbnailPath(for: result.fileURL)
+            }
             let gifURL = result.isAnimatedGIF ? await convertToGIF(result.fileURL) : nil
             let item = DownloadItem(
                 sourceURL: sourceURL,
