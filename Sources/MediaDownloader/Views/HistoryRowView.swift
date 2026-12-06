@@ -57,6 +57,13 @@ struct HistoryRowView: View {
                 .fill(isKeyboardSelected ? Color.primary.opacity(0.055) : Color.clear)
         }
         .contentShape(Rectangle())
+        // Drag the row out as the file itself (the GIF when there is one) into Finder, Slack, etc.
+        .onDrag {
+            item.dragFileURL.flatMap(NSItemProvider.init(contentsOf:)) ?? NSItemProvider()
+        } preview: {
+            ThumbnailView(path: item.thumbnailPath)
+                .frame(width: 72, height: 54)
+        }
         .onHover {
             isHovering = $0
             onHoverChange($0)
