@@ -50,23 +50,27 @@ struct IslandPillView: View {
         let shape = Capsule(style: .continuous)
 
         Color.clear
-            .frame(width: island.width + side * 2, height: isShown ? height : island.height)
+            // Grows from the system's island pill, a little below the screen's top edge, and lands back on it.
+            .frame(width: island.width + side * 2, height: (isShown ? height : island.height) - WindowChrome.islandPillTop)
             .overlay {
                 ZStack {
                     IslandCover(island: island)
+                        .offset(y: -WindowChrome.islandPillTop)
                     content
                 }
             }
             .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !isShown))
             .contentShape(shape)
             .onTapGesture(perform: onOpen)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.8), value: state.phase)
+            .padding(.top, WindowChrome.islandPillTop)
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+            // No overshoot, so it never jumps past the island.
+            .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 1), value: state.phase)
             .environment(\.colorScheme, .dark)
     }
 
     private var content: some View {
-        let ring = height - Self.inset * 2
+        let ring = height - WindowChrome.islandPillTop - Self.inset * 2
         return HStack(spacing: 0) {
             ZStack {
                 ProgressRing(progress: doneLabel != nil ? 1 : state.progress)
@@ -155,6 +159,7 @@ final class IslandPillController {
         hideWork?.cancel()
         let panel = makePanel(screen: screen, island: island)
         state.progress = nil
+        panel.alphaValue = 1
         panel.orderFrontRegardless()
         DispatchQueue.main.async { self.state.phase = .downloading }
     }
@@ -181,9 +186,17 @@ final class IslandPillController {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.state.phase = .hidden
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-                guard let self, self.state.phase == .hidden else { return }
-                self.panel?.orderOut(nil)
+            // Once it has landed on the island, dissolve into it rather than vanishing in one frame.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) { [weak self] in
+                guard let self, self.state.phase == .hidden, let panel = self.panel else { return }
+                NSAnimationContext.runAnimationGroup({ context in
+                    context.duration = 0.08
+                    panel.animator().alphaValue = 0
+                }, completionHandler: { [weak self] in
+                    guard let self, self.state.phase == .hidden else { return }
+                    panel.orderOut(nil)
+                    panel.alphaValue = 1
+                })
             }
         }
         hideWork = work
@@ -206,13 +219,17 @@ final class IslandPillController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = .statusBar
+        // Above the system's island, like the main window, so the pill covers it.
+        panel.level = .screenSaver
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.hidesOnDeactivate = false
-        panel.contentView = NSHostingView(rootView: IslandPillView(state: state, island: island) { [weak self] in
+        let host = NSHostingView(rootView: IslandPillView(state: state, island: island) { [weak self] in
             self?.hide()
             self?.onOpen()
         })
+        // The panel overlaps the camera housing; without this the pill is laid out inside its safe area.
+        host.safeAreaRegions = []
+        panel.contentView = host
         panel.setFrame(frame, display: false)
         self.panel = panel
         return panel
