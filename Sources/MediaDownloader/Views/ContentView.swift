@@ -155,9 +155,12 @@ struct ContentView: View {
                 )
                 // The field rides inside the growing bubble and is clipped to it.
                 .overlay {
-                    inputField
-                        .opacity(inputAppeared ? 1 : 0)
-                        .scaleEffect(inputAppeared || !animates ? 1 : 0.96)
+                    ZStack {
+                        IslandCover(island: island)
+                        inputField
+                            .opacity(inputAppeared ? 1 : 0)
+                            .scaleEffect(inputAppeared || !animates ? 1 : 0.96)
+                    }
                 }
                 .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !expanded))
                 .frame(width: WindowMetrics.contentWidth, height: chrome.barHeight, alignment: .top)

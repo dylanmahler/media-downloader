@@ -64,15 +64,16 @@ enum WindowChrome: Equatable {
         return CGSize(width: width, height: height)
     }
 
-    /// How far the island bubble reaches below the island it wraps around.
-    static let islandWrap: CGFloat = 6
+    /// The island bubble is about a third taller than the island it wraps, like Siri's.
+    static func wrappedHeight(island: CGSize) -> CGFloat {
+        (island.height * 1.35).rounded()
+    }
     /// Clear space on each side of the island's cut-out, where nothing is drawn.
     static let islandClearance: CGFloat = 12
 
-    /// The island bubble is only a little taller than the island it wraps.
     var barHeight: CGFloat {
         guard let islandSize else { return WindowMetrics.barHeight }
-        return islandSize.height + Self.islandWrap
+        return Self.wrappedHeight(island: islandSize)
     }
 
     /// Glass floats with shadow room above it; the island bubble starts at the screen's top edge,

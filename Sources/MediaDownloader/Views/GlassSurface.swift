@@ -85,6 +85,22 @@ private struct IslandGlass<S: InsettableShape>: ViewModifier {
     }
 }
 
+/// Solid black over the island and a little around it, so the open bubble swallows the island whole:
+/// no edge of it shows through the glass. Softened so it melts into the bubble's own dark top.
+struct IslandCover: View {
+    let island: CGSize
+    static let margin: CGFloat = 6
+
+    var body: some View {
+        Capsule(style: .continuous)
+            .fill(Color.black)
+            .frame(width: island.width + Self.margin * 2, height: island.height + Self.margin)
+            .blur(radius: Self.margin * 2)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .allowsHitTesting(false)
+    }
+}
+
 enum IslandStyle {
     /// The veil stops this far inside the edge, and is softened by as much, so the glass rim stays clear.
     static let veilInset: CGFloat = 4
@@ -92,7 +108,7 @@ enum IslandStyle {
     /// How the darkness falls off, as a share of the surface's height. Eased stops, so it melts away
     /// rather than ending on a line.
     enum Fade {
-        /// The bar: dark through the line of text, then lighter along the bottom edge.
+        /// The bar: black where it meets the island and through the text, then lighter along the bottom edge.
         case bar
         /// The history panel: dark behind the first row, clear glass through the middle, and a touch
         /// darker again at the very bottom.
@@ -102,11 +118,12 @@ enum IslandStyle {
             let stops: [Gradient.Stop]
             switch self {
             case .bar:
+                // Solid black where it meets the island, so the island disappears into it.
                 stops = [
-                    .init(color: .black.opacity(0.88), location: 0),
-                    .init(color: .black.opacity(0.8), location: 0.5),
-                    .init(color: .black.opacity(0.45), location: 0.75),
-                    .init(color: .black.opacity(0.1), location: 1),
+                    .init(color: .black, location: 0),
+                    .init(color: .black.opacity(0.96), location: 0.55),
+                    .init(color: .black.opacity(0.78), location: 0.78),
+                    .init(color: .black.opacity(0.35), location: 1),
                 ]
             case .panel:
                 stops = [

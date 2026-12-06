@@ -28,7 +28,7 @@ struct DownloadInputView: View {
         PasteAwareTextField(
             text: $text,
             placeholder: "Paste a link from X, TikTok, Instagram, YouTube…",
-            fontSize: chrome.islandSize == nil ? 21 : 17,
+            fontSize: chrome.islandSize == nil ? 21 : 19,
             onSubmit: onSubmit,
             onPaste: onPaste,
             onTab: onFocusHistory
@@ -88,7 +88,7 @@ struct DownloadInputView: View {
         let buttonInset = (height - WindowMetrics.barButtonSize) / 2
         return HStack(spacing: 0) {
             field
-                .frame(height: 24)
+                .frame(height: 26)
                 .padding(.leading, height / 2)
                 .frame(width: half, alignment: .leading)
             Color.clear
