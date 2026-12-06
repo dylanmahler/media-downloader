@@ -28,7 +28,9 @@ actor TrimExportService {
             withIntermediateDirectories: true
         )
 
-        let arguments = Self.exportArguments(sourceURL: sourceURL, selection: selection, outputURL: outputURL)
+        let arguments = outputURL.pathExtension.lowercased() == "m4a"
+            ? Self.audioExportArguments(sourceURL: sourceURL, selection: selection, outputURL: outputURL)
+            : Self.exportArguments(sourceURL: sourceURL, selection: selection, outputURL: outputURL)
 
         try await runProcess(executable: "/usr/bin/env", arguments: arguments)
         return outputURL
@@ -49,6 +51,22 @@ actor TrimExportService {
             "-pix_fmt", "yuv420p",
             "-c:a", "aac",
             "-b:a", "192k",
+            "-movflags", "+faststart",
+            outputURL.path
+        ]
+    }
+
+    nonisolated static func audioExportArguments(sourceURL: URL, selection: TrimSelection, outputURL: URL) -> [String] {
+        [
+            "ffmpeg",
+            "-y",
+            "-i", sourceURL.path,
+            "-ss", formatTime(selection.start),
+            "-t", formatTime(selection.end - selection.start),
+            "-vn",
+            "-map", "0:a:0",
+            "-c:a", "aac",
+            "-b:a", "256k",
             "-movflags", "+faststart",
             outputURL.path
         ]
@@ -115,7 +133,7 @@ actor TrimExportService {
         let end = Int(selection.end.rounded())
         return folder
             .appendingPathComponent("\(name) trim \(start)-\(end)s")
-            .appendingPathExtension("mp4")
+            .appendingPathExtension(Self.trimExtension(for: sourceURL))
     }
 
     func temporaryURL(for sourceURL: URL) throws -> URL {
@@ -125,7 +143,12 @@ actor TrimExportService {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
             .appendingPathComponent(UUID().uuidString)
-            .appendingPathExtension("mp4")
+            .appendingPathExtension(Self.trimExtension(for: sourceURL))
+    }
+
+    /// Audio-only downloads trim to .m4a; everything else trims to .mp4.
+    nonisolated static func trimExtension(for sourceURL: URL) -> String {
+        sourceURL.pathExtension.lowercased() == "m4a" ? "m4a" : "mp4"
     }
 
     private nonisolated static func formatTime(_ seconds: Double) -> String {

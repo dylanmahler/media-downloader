@@ -225,7 +225,8 @@ final class AppModel: ObservableObject {
                 filePath: result.fileURL.path,
                 thumbnailPath: thumbnailPath?.path,
                 createdAt: Date(),
-                gifPath: gifURL?.path
+                gifPath: gifURL?.path,
+                mp3Path: result.mp3URL?.path
             )
 
             history.insert(item, at: 0)
@@ -235,6 +236,8 @@ final class AppModel: ObservableObject {
             inputText = ""
             if gifURL != nil {
                 statusMessage = "Downloaded GIF and copied."
+            } else if item.isAudio {
+                statusMessage = "Downloaded audio and copied."
             } else if result.isAnimatedGIF {
                 statusMessage = "Downloaded and copied as MP4 (GIF conversion failed)."
             } else {
