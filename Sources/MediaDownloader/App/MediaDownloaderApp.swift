@@ -82,6 +82,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentWindow(activate: Bool) {
+        if NSApp.isHidden {
+            NSApp.unhide(nil)
+        }
         let window = makeWindowIfNeeded()
         placeWindowOnCurrentDisplay(window)
         window.makeKeyAndOrderFront(nil)
@@ -113,9 +116,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let windowSize = NSSize(width: Self.windowWidth, height: 64 + ContentView.shadowInset * 2)
 
         let contentView = NSHostingView(
-            rootView: ContentView(model: model, onContentHeightChange: { [weak self] height in
-                self?.fitWindow(toContentHeight: height)
-            })
+            rootView: ContentView(
+                model: model,
+                onContentHeightChange: { [weak self] height in
+                    self?.fitWindow(toContentHeight: height)
+                },
+                onHide: { [weak self] in
+                    self?.window?.orderOut(nil)
+                    // Hiding the app returns focus to whatever was in front before it.
+                    NSApp.hide(nil)
+                }
+            )
             .frame(width: Self.windowWidth)
         )
         contentView.sizingOptions = []

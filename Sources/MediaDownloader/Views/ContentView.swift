@@ -5,6 +5,8 @@ struct ContentView: View {
     @ObservedObject var model: AppModel
     /// Reports the height the content needs, so the window can fit it instead of leaving dead space.
     var onContentHeightChange: (CGFloat) -> Void = { _ in }
+    /// Hides the window and hands focus back to the previous app.
+    var onHide: () -> Void = {}
     @State private var inputAppeared = false
     @State private var trimAppeared = false
     @State private var historyAppeared = false
@@ -353,6 +355,17 @@ struct ContentView: View {
     }
 
     private func handleKeyboardEvent(_ event: NSEvent) -> Bool {
+        // Esc closes the trim panel first, then hides the window. The window routes keys before the
+        // text field's editor sees them, so this works while typing too.
+        if event.keyCode == 53, event.modifierFlags.shortcutModifiers.isEmpty {
+            if displayedTrimSession != nil {
+                model.closeTrim()
+            } else {
+                onHide()
+            }
+            return true
+        }
+
         if event.keyCode == 49, displayedTrimSession != nil {
             trimPlaybackCommand += 1
             return true
