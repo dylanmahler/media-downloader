@@ -17,7 +17,7 @@ struct HistoryRowView: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            ThumbnailView(path: item.thumbnailPath)
+            ThumbnailView(path: item.thumbnailPath, isAudio: item.isAudio)
                 .frame(width: 72, height: 54)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -36,7 +36,9 @@ struct HistoryRowView: View {
             Spacer(minLength: 14)
 
             HStack(spacing: 4) {
-                IconButton(systemName: "scissors", help: "Edit trim", action: onEdit)
+                if !item.isAudio {
+                    IconButton(systemName: "scissors", help: "Edit trim", action: onEdit)
+                }
                 IconButton(
                     systemName: copySucceeded ? "checkmark" : "doc.on.doc",
                     help: "Copy file",
@@ -164,6 +166,7 @@ private struct IconButton: View {
 
 private struct ThumbnailView: View {
     let path: String?
+    var isAudio = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -180,7 +183,7 @@ private struct ThumbnailView: View {
                         Rectangle()
                             .fill(.quaternary)
 
-                        Image(systemName: "photo")
+                        Image(systemName: isAudio ? "waveform" : "photo")
                             .foregroundStyle(.secondary)
                     }
                     .frame(width: size.width, height: size.height)

@@ -156,6 +156,7 @@ final class AppModel: ObservableObject {
     }
 
     func editTrim(_ item: DownloadItem) {
+        guard !item.isAudio else { return }
         activeTrimSession = ActiveTrimSession(item: item)
     }
 
@@ -216,8 +217,12 @@ final class AppModel: ObservableObject {
         statusMessage = "Downloading..."
 
         do {
-            let result = try await downloader.download(sourceURL: sourceURL, destinationFolder: preferences.downloadFolder)
-            let thumbnailPath = try? await thumbnailGenerator.thumbnailPath(for: result.fileURL)
+            let result = try await downloader.download(
+                sourceURL: sourceURL,
+                destinationFolder: preferences.downloadFolder,
+                audioFormat: preferences.audioFormat
+            )
+            let thumbnailPath = result.isAudioOnly ? nil : try? await thumbnailGenerator.thumbnailPath(for: result.fileURL)
             let gifURL = result.isAnimatedGIF ? await convertToGIF(result.fileURL) : nil
             let item = DownloadItem(
                 sourceURL: sourceURL,
@@ -231,9 +236,11 @@ final class AppModel: ObservableObject {
             history.insert(item, at: 0)
             historyStore.save(history)
             ClipboardService.copyFile(URL(fileURLWithPath: item.shareFilePath))
-            activeTrimSession = ActiveTrimSession(item: item)
+            activeTrimSession = item.isAudio ? nil : ActiveTrimSession(item: item)
             inputText = ""
-            if gifURL != nil {
+            if result.isAudioOnly {
+                statusMessage = "Downloaded \(result.fileURL.pathExtension.uppercased()) and copied."
+            } else if gifURL != nil {
                 statusMessage = "Downloaded GIF and copied."
             } else if result.isAnimatedGIF {
                 statusMessage = "Downloaded and copied as MP4 (GIF conversion failed)."

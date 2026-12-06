@@ -9,7 +9,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.preferences = preferences
         self.onCheckForUpdates = onCheckForUpdates
 
-        let contentSize = NSSize(width: 560, height: 430)
+        let contentSize = NSSize(width: 560, height: 568)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: contentSize),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -82,8 +82,10 @@ private final class SettingsRootView: NSView {
         let generalCard = GeneralSettingsCard(onCheckForUpdates: onCheckForUpdates)
         let shortcutsTitle = sectionTitle("Shortcuts")
         let shortcutsCard = ShortcutSettingsCard(preferences: preferences)
+        let audioTitle = sectionTitle("Audio")
+        let audioCard = AudioSettingsCard(preferences: preferences)
 
-        [generalTitle, generalCard, shortcutsTitle, shortcutsCard].forEach {
+        [generalTitle, generalCard, shortcutsTitle, shortcutsCard, audioTitle, audioCard].forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false
             addSubview($0)
         }
@@ -103,7 +105,15 @@ private final class SettingsRootView: NSView {
             shortcutsCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.leading),
             shortcutsCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.leading),
             shortcutsCard.topAnchor.constraint(equalTo: shortcutsTitle.bottomAnchor, constant: 20),
-            shortcutsCard.heightAnchor.constraint(equalToConstant: 114)
+            shortcutsCard.heightAnchor.constraint(equalToConstant: 114),
+
+            audioTitle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.leading),
+            audioTitle.topAnchor.constraint(equalTo: shortcutsCard.bottomAnchor, constant: 30),
+
+            audioCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.leading),
+            audioCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.leading),
+            audioCard.topAnchor.constraint(equalTo: audioTitle.bottomAnchor, constant: 20),
+            audioCard.heightAnchor.constraint(equalToConstant: 64)
         ])
     }
 
@@ -222,6 +232,55 @@ private final class ShortcutSettingsCard: NSView {
 
     required init?(coder: NSCoder) {
         nil
+    }
+}
+
+/// Format for audio-only links (SoundCloud etc.). Videos are unaffected.
+private final class AudioSettingsCard: NSView {
+    private let preferences: PreferencesStore
+    private let control: NSSegmentedControl
+
+    init(preferences: PreferencesStore) {
+        self.preferences = preferences
+        control = NSSegmentedControl(
+            labels: AudioFormat.allCases.map(\.displayName),
+            trackingMode: .selectOne,
+            target: nil,
+            action: nil
+        )
+        super.init(frame: .zero)
+        setupCardLayer()
+
+        let title = NSTextField(labelWithString: "Save audio-only links as")
+        title.font = .systemFont(ofSize: 14, weight: .regular)
+        title.textColor = .labelColor
+        title.translatesAutoresizingMaskIntoConstraints = false
+
+        control.selectedSegment = AudioFormat.allCases.firstIndex(of: preferences.audioFormat) ?? 0
+        control.target = self
+        control.action = #selector(formatChanged)
+        control.translatesAutoresizingMaskIntoConstraints = false
+
+        [title, control].forEach(addSubview)
+
+        NSLayoutConstraint.activate([
+            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22),
+            title.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            control.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24),
+            control.centerYAnchor.constraint(equalTo: centerYAnchor),
+            control.widthAnchor.constraint(equalToConstant: 140)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    @objc private func formatChanged() {
+        let index = control.selectedSegment
+        guard AudioFormat.allCases.indices.contains(index) else { return }
+        preferences.audioFormat = AudioFormat.allCases[index]
     }
 }
 

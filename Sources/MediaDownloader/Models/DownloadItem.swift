@@ -45,6 +45,10 @@ struct DownloadItem: Identifiable, Codable, Hashable {
         return fileName
     }
 
+    var isAudio: Bool {
+        AudioFormat.fileExtensions.contains(URL(fileURLWithPath: filePath).pathExtension.lowercased())
+    }
+
     var fileName: String {
         URL(fileURLWithPath: filePath).lastPathComponent
     }
@@ -68,6 +72,8 @@ struct DownloadItem: Identifiable, Codable, Hashable {
             return "X"
         case "vimeo":
             return "Vimeo"
+        case "soundcloud":
+            return "SoundCloud"
         default:
             return source.prefix(1).uppercased() + source.dropFirst()
         }

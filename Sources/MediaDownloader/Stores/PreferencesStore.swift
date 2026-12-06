@@ -3,6 +3,7 @@ import Foundation
 final class PreferencesStore {
     private let downloadFolderKey = "downloadFolderPath"
     private let hotKeyPrefix = "hotKeyShortcut."
+    private let audioFormatKey = "audioFormat"
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -21,6 +22,15 @@ final class PreferencesStore {
         }
         set {
             defaults.set(newValue.path, forKey: downloadFolderKey)
+        }
+    }
+
+    var audioFormat: AudioFormat {
+        get {
+            defaults.string(forKey: audioFormatKey).flatMap(AudioFormat.init(rawValue:)) ?? .m4a
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: audioFormatKey)
         }
     }
 

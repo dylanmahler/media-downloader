@@ -20,7 +20,7 @@ enum MediaDownloaderError: LocalizedError {
 actor MediaDownloaderService {
     private let fileManager = FileManager.default
 
-    func download(sourceURL: String, destinationFolder: URL) async throws -> DownloadResult {
+    func download(sourceURL: String, destinationFolder: URL, audioFormat: AudioFormat = .m4a) async throws -> DownloadResult {
         try await requireTool("yt-dlp")
         try await requireTool("ffmpeg")
         try fileManager.createDirectory(at: destinationFolder, withIntermediateDirectories: true)
@@ -38,6 +38,7 @@ actor MediaDownloaderService {
             "--output", "%(title).180B [%(id)s].%(ext)s",
             "--print", "after_move:%(filepath)s",
             "--print", "after_move:\(Self.metadataPrefix)%(extractor_key)s\t%(url,formats.-1.url,webpage_url)s",
+            "--print", "after_move:\(Self.videoCodecPrefix)%(vcodec)s",
             "--print", "after_move:%(title)s",
             sourceURL
         ]
@@ -50,12 +51,70 @@ actor MediaDownloaderService {
 
         let filePath = lines.first(where: { $0.hasPrefix("/") && fileManager.fileExists(atPath: $0) })
         let fileURL = try filePath.map(URL.init(fileURLWithPath:)) ?? newestMediaFile(in: destinationFolder, after: startDate)
-        let title = lines.last(where: { !$0.hasPrefix("/") && !$0.hasPrefix(Self.metadataPrefix) })
+        let title = lines.last(where: { !$0.hasPrefix("/") && !$0.hasPrefix(Self.metadataPrefix) && !$0.hasPrefix(Self.videoCodecPrefix) })
             ?? fileURL.deletingPathExtension().lastPathComponent
         let isAnimatedGIF = lines
             .first(where: { $0.hasPrefix(Self.metadataPrefix) })
             .map { Self.isAnimatedGIF(metadataLine: $0) } ?? false
-        return DownloadResult(fileURL: fileURL, title: title, isAnimatedGIF: isAnimatedGIF)
+        let isAudioOnly = lines
+            .first(where: { $0.hasPrefix(Self.videoCodecPrefix) })
+            .map { Self.isAudioOnly(videoCodecLine: $0) } ?? false
+
+        guard isAudioOnly else {
+            return DownloadResult(fileURL: fileURL, title: title, isAnimatedGIF: isAnimatedGIF)
+        }
+
+        // yt-dlp's --recode-video leaves audio-only sources as a picture-less .mp4.
+        // Turn that into a proper audio file and drop the .mp4.
+        let audioURL = try await extractAudio(from: fileURL, format: audioFormat)
+        return DownloadResult(fileURL: audioURL, title: title, isAudioOnly: true)
+    }
+
+    nonisolated static let videoCodecPrefix = "MDL-VCODEC:"
+
+    /// yt-dlp reports `vcodec` as `none` for audio-only formats (SoundCloud, Bandcamp, podcasts…).
+    /// `NA` means unknown, which we treat as video so nothing changes for regular downloads.
+    nonisolated static func isAudioOnly(videoCodecLine: String) -> Bool {
+        videoCodecLine.dropFirst(videoCodecPrefix.count)
+            .trimmingCharacters(in: .whitespaces)
+            .lowercased() == "none"
+    }
+
+    nonisolated static func audioArguments(sourceURL: URL, format: AudioFormat, outputURL: URL, copyStream: Bool) -> [String] {
+        var arguments = ["ffmpeg", "-y", "-i", sourceURL.path, "-vn", "-map", "0:a:0"]
+
+        switch format {
+        case .m4a:
+            arguments += copyStream ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "256k"]
+            arguments += ["-movflags", "+faststart"]
+        case .mp3:
+            arguments += ["-c:a", "libmp3lame", "-q:a", "2"]
+        }
+
+        arguments.append(outputURL.path)
+        return arguments
+    }
+
+    private func extractAudio(from videoURL: URL, format: AudioFormat) async throws -> URL {
+        let outputURL = videoURL.deletingPathExtension().appendingPathExtension(format.rawValue)
+        try? fileManager.removeItem(at: outputURL)
+
+        do {
+            // M4A: try a lossless remux first (works when the stream is already AAC).
+            _ = try await runProcess(
+                executable: "/usr/bin/env",
+                arguments: Self.audioArguments(sourceURL: videoURL, format: format, outputURL: outputURL, copyStream: format == .m4a)
+            )
+        } catch where format == .m4a {
+            try? fileManager.removeItem(at: outputURL)
+            _ = try await runProcess(
+                executable: "/usr/bin/env",
+                arguments: Self.audioArguments(sourceURL: videoURL, format: format, outputURL: outputURL, copyStream: false)
+            )
+        }
+
+        try? fileManager.removeItem(at: videoURL)
+        return outputURL
     }
 
     nonisolated static let metadataPrefix = "MDL-META:"
@@ -77,7 +136,7 @@ actor MediaDownloaderService {
     }
 
     private func newestMediaFile(in folder: URL, after date: Date) throws -> URL {
-        let extensions = Set(["mp4", "m4v", "mov"])
+        let extensions = Set(["mp4", "m4v", "mov"]).union(AudioFormat.fileExtensions)
         let files = try fileManager.contentsOfDirectory(
             at: folder,
             includingPropertiesForKeys: [.contentModificationDateKey],
