@@ -93,7 +93,9 @@ struct DownloadInputView: View {
         }
         .padding(.leading, buttonInset + 12)
         .padding(.trailing, buttonInset)
-        .frame(width: WindowMetrics.contentWidth, height: height)
+        // A touch below centre, clear of the island, where Siri's text sits.
+        .padding(.top, WindowMetrics.barInset)
+        .frame(width: chrome.contentWidth, height: height)
         .onHover { isHovering = $0 }
     }
 }

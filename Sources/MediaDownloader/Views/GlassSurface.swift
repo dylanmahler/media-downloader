@@ -59,15 +59,25 @@ struct IslandSurface<S: InsettableShape>: ViewModifier {
             // view is drawn over its siblings and smears the text.
             .background {
                 ZStack {
-                    shape.inset(by: IslandStyle.veilInset)
-                        .fill(fade.gradient)
-                        .blur(radius: IslandStyle.veilInset)
+                    if fade == .bar {
+                        // The bar's top is the island: black right up to the edge, or a lighter ring of
+                        // glass shows round the island.
+                        shape.fill(fade.gradient)
+                    } else {
+                        shape.inset(by: IslandStyle.veilInset)
+                            .fill(fade.gradient)
+                            .blur(radius: IslandStyle.veilInset)
+                    }
                     shape.fill(Color.black).opacity(collapsed ? 1 : 0)
                 }
             }
-            .modifier(IslandGlass(shape: shape, lift: fade.glassLift))
+            .modifier(IslandGlass(shape: shape, clear: fade.isClear))
             .clipShape(shape)
-            .overlay { shape.strokeBorder(IslandStyle.rim, lineWidth: 1).opacity(collapsed ? 0 : 1) }
+            .overlay {
+                shape.strokeBorder(IslandStyle.rim, lineWidth: 1)
+                    .mask(fade.rimMask)
+                    .opacity(collapsed ? 0 : 1)
+            }
             .shadow(color: .black.opacity(collapsed ? 0 : 0.14), radius: 24, x: 0, y: 12)
     }
 }
@@ -75,12 +85,11 @@ struct IslandSurface<S: InsettableShape>: ViewModifier {
 /// Interactive glass behind the content; the frosted material before macOS 26.
 private struct IslandGlass<S: InsettableShape>: ViewModifier {
     let shape: S
-    /// A white tint that lifts dark glass towards the lighter grey of Siri's results.
-    let lift: Double
+    let clear: Bool
 
     func body(content: Content) -> some View {
         if #available(macOS 26, *) {
-            content.glassEffect(lift > 0 ? .regular.tint(.white.opacity(lift)).interactive() : .regular.interactive(), in: shape)
+            content.glassEffect(clear ? .clear.interactive() : .regular.interactive(), in: shape)
         } else {
             content.background(.ultraThinMaterial, in: shape)
         }
@@ -117,30 +126,35 @@ enum IslandStyle {
         case panel
 
         /// The panel's glass is lifted lighter, like Siri's results; the bar stays dark.
-        var glassLift: Double {
-            self == .panel ? 0.16 : 0
+        /// The panel is clear Liquid Glass that lenses what is behind it; the bar is regular glass under
+        /// its near-solid black.
+        var isClear: Bool { self == .panel }
+
+        /// The bar has no rim where it meets the island and the screen edge, only down its sides and bottom.
+        var rimMask: LinearGradient {
+            let stops: [Gradient.Stop] = self == .bar
+                ? [.init(color: .clear, location: 0.45), .init(color: .white, location: 0.75)]
+                : [.init(color: .white, location: 0), .init(color: .white, location: 1)]
+            return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
         }
 
         var gradient: LinearGradient {
             let stops: [Gradient.Stop]
             switch self {
             case .bar:
-                // Measured from Siri's bar: solid black where it meets the island, so the island
-                // disappears into it, then easing off below the text.
+                // Near-solid black, so the bar reads as the island stretched out; only the bottom edge softens.
                 stops = [
                     .init(color: .black, location: 0),
-                    .init(color: .black, location: 0.3),
-                    .init(color: .black.opacity(0.9), location: 0.5),
-                    .init(color: .black.opacity(0.7), location: 0.78),
-                    .init(color: .black.opacity(0.45), location: 1),
+                    .init(color: .black, location: 0.7),
+                    .init(color: .black.opacity(0.92), location: 0.9),
+                    .init(color: .black.opacity(0.82), location: 1),
                 ]
             case .panel:
                 stops = [
-                    .init(color: .black.opacity(0.62), location: 0),
-                    .init(color: .black.opacity(0.3), location: 0.2),
-                    .init(color: .black.opacity(0.1), location: 0.45),
-                    .init(color: .black.opacity(0.04), location: 0.8),
-                    .init(color: .black.opacity(0.3), location: 1),
+                    // Only a light shade so the rows' light text stays legible over a bright page.
+                    .init(color: .black.opacity(0.32), location: 0),
+                    .init(color: .black.opacity(0.22), location: 0.5),
+                    .init(color: .black.opacity(0.32), location: 1),
                 ]
             }
             return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)

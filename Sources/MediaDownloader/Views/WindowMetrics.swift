@@ -21,7 +21,8 @@ enum WindowMetrics {
 
     static let rowRadius: CGFloat = panelRadius - panelPadding
     static let rowPadding: CGFloat = 8
-    static let rowHeight: CGFloat = 72
+    /// Compact rows, so the links still fit in the island's narrower panel.
+    static let rowHeight: CGFloat = 60
     static let thumbnailRadius: CGFloat = rowRadius - rowPadding
     static let thumbnailHeight: CGFloat = rowHeight - rowPadding * 2
     static let visibleRowLimit = 4
@@ -64,25 +65,30 @@ enum WindowChrome: Equatable {
         return CGSize(width: width, height: height)
     }
 
-    /// Measured from Siri's reference frames: the bar starts a little below the screen's top edge,
-    /// swallows the island, and ends a text row below it.
-    static let islandBarTop: CGFloat = 8
+    /// The bar hangs from the screen's top edge with the island inside it, and ends a text row below
+    /// the island, where Siri's does in its reference frames.
     static let islandTextRow: CGFloat = 60
     static func wrappedHeight(island: CGSize) -> CGFloat {
-        island.height + islandTextRow - islandBarTop
+        island.height + islandTextRow
     }
     /// Clear space on each side of the island's cut-out, where nothing is drawn.
     static let islandClearance: CGFloat = 12
+
+    /// Island chrome matches Siri's bar width (measured from its frames); glass keeps the wider panels.
+    static let islandContentWidth: CGFloat = 520
+    var contentWidth: CGFloat {
+        islandSize == nil ? WindowMetrics.contentWidth : Self.islandContentWidth
+    }
 
     var barHeight: CGFloat {
         guard let islandSize else { return WindowMetrics.barHeight }
         return Self.wrappedHeight(island: islandSize)
     }
 
-    /// Glass floats with shadow room above it; the island bubble starts just below the screen's top edge,
-    /// so the island sits inside it.
+    /// Glass floats with shadow room above it; the island bubble starts at the screen's top edge,
+    /// so the island sits wholly inside it.
     var topInset: CGFloat {
-        islandSize == nil ? WindowMetrics.shadowInset : Self.islandBarTop
+        islandSize == nil ? WindowMetrics.shadowInset : 0
     }
 
     /// The part of the bar the island covers, plus clearance either side.

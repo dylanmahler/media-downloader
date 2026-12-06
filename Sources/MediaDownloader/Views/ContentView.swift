@@ -147,24 +147,20 @@ struct ContentView: View {
             let shape = Capsule(style: .continuous)
             Color.clear
                 .frame(
-                    width: expanded ? WindowMetrics.contentWidth : island.width,
+                    width: expanded ? chrome.contentWidth : island.width,
                     height: expanded ? chrome.barHeight : island.height
                 )
                 // The field rides inside the growing bubble and is clipped to it.
                 .overlay {
                     ZStack {
-                        // The cover stays on the island while the bubble's top drops below the screen edge.
                         IslandCover(island: island)
-                            .offset(y: expanded ? -chrome.topInset : 0)
                         inputField
                             .opacity(inputAppeared ? 1 : 0)
                             .scaleEffect(inputAppeared || !animates ? 1 : 0.96)
                     }
                 }
                 .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !expanded))
-                // Collapsed, it is the island itself, at the very top of the screen.
-                .offset(y: expanded ? 0 : -chrome.topInset)
-                .frame(width: WindowMetrics.contentWidth, height: chrome.barHeight, alignment: .top)
+                .frame(width: chrome.contentWidth, height: chrome.barHeight, alignment: .top)
         } else {
             inputField
                 .modifier(EntranceEffect(shown: inputAppeared, animates: animates, travel: 0))

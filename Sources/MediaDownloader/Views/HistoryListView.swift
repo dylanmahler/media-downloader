@@ -52,7 +52,7 @@ struct HistoryListView: View {
                 viewport.clamp(itemCount: items.count)
             }
         }
-        .frame(width: WindowMetrics.contentWidth)
+        .frame(width: chrome.contentWidth)
         .frame(height: WindowMetrics.historyPanelHeight(itemCount: items.count))
         .clipShape(RoundedRectangle(cornerRadius: WindowMetrics.panelRadius, style: .continuous))
         .chromeSurface(chrome, RoundedRectangle(cornerRadius: WindowMetrics.panelRadius, style: .continuous))
