@@ -68,6 +68,8 @@ enum WindowChrome: Equatable {
     /// Measured from Siri's reference frames: the bar starts a little below the screen's top edge, so the
     /// island's top merges into it from above, and ends a text row below the island.
     static let islandBarTop: CGFloat = 8
+    /// The system's island pill starts this far below the screen's top edge (measured from its frames).
+    static let islandPillTop: CGFloat = 6
     static let islandTextRow: CGFloat = 60
     static func wrappedHeight(island: CGSize) -> CGFloat {
         island.height + islandTextRow - islandBarTop

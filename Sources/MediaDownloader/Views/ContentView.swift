@@ -150,23 +150,24 @@ struct ContentView: View {
             Color.clear
                 .frame(
                     width: expanded ? chrome.contentWidth : island.width,
-                    height: expanded ? chrome.barHeight : island.height
+                    height: expanded ? chrome.barHeight : island.height - WindowChrome.islandPillTop
                 )
                 // The field rides inside the growing bubble and is clipped to it.
                 .overlay {
                     ZStack {
                         // The cover stays on the island while the bubble's top drops below the screen edge.
                         IslandCover(island: island)
-                            .offset(y: expanded ? -chrome.topInset : 0)
+                            .offset(y: expanded ? -chrome.topInset : -WindowChrome.islandPillTop)
                         inputField
                             .opacity(inputAppeared ? 1 : 0)
-                            // Like Siri, the text is there from the start and grows with the bar.
-                            .scaleEffect(inputAppeared || !animates ? 1 : 0.5)
+                            // Full size, resolving in only once the bar is nearly out, so no edge clips it.
+                            .blur(radius: inputAppeared || !animates ? 0 : 4)
                     }
                 }
                 .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !expanded))
-                // Collapsed, it is the island itself, at the very top of the screen.
-                .offset(y: expanded ? 0 : -chrome.topInset)
+                // Collapsed, it sits exactly on the system's island pill, so the growth starts from it
+                // rather than jumping above it.
+                .offset(y: expanded ? 0 : WindowChrome.islandPillTop - chrome.topInset)
                 .frame(width: chrome.contentWidth, height: chrome.barHeight, alignment: .top)
         } else {
             inputField
@@ -205,20 +206,21 @@ struct ContentView: View {
         }
 
         let isIsland = chrome.islandSize != nil
-        // Island: one long, soft growth out of the island, as Siri's (it settles in about a second).
+        // Island: grows out of the island without overshooting, settling in about 0.3s.
         let spring = isIsland
-            ? Animation.spring(response: 0.7, dampingFraction: 0.92)
+            ? Animation.spring(response: 0.36, dampingFraction: 1)
             : Animation.spring(response: 0.38, dampingFraction: 0.84)
         DispatchQueue.main.async {
             guard transitionGeneration == generation else { return }
             withAnimation(spring) { islandExpanded = true }
-            withAnimation(spring.delay(isIsland ? 0.03 : 0)) { inputAppeared = true }
+            // The text waits until the bar is about nine-tenths out.
+            withAnimation(isIsland ? .easeOut(duration: 0.14).delay(0.24) : spring) { inputAppeared = true }
             // Island: the panels resolve out of a blur once the bar has mostly landed, like Siri's results.
             let reveal = isIsland ? Animation.spring(response: 0.35, dampingFraction: 0.85) : spring
-            withAnimation(reveal.delay(isIsland ? 0.38 : 0.04)) {
+            withAnimation(reveal.delay(isIsland ? 0.26 : 0.04)) {
                 trimAppeared = displayedTrimSession != nil
             }
-            withAnimation(reveal.delay(isIsland ? 0.4 : 0.06)) { historyAppeared = true }
+            withAnimation(reveal.delay(isIsland ? 0.28 : 0.06)) { historyAppeared = true }
         }
     }
 
@@ -242,8 +244,9 @@ struct ContentView: View {
             historyAppeared = false
             trimAppeared = false
         }
-        withAnimation(.easeIn(duration: 0.1)) { inputAppeared = false }
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
+        // The text goes first, before the bar narrows onto it.
+        withAnimation(.easeIn(duration: 0.08)) { inputAppeared = false }
+        withAnimation(.spring(response: 0.3, dampingFraction: 1).delay(0.06)) {
             islandExpanded = false
         }
     }
