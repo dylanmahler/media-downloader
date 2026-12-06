@@ -124,6 +124,8 @@ cat >"$INFO_PLIST" <<PLIST
   <string>${APP_BUILD:-1}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
+  <key>LSUIElement</key>
+  <true/>
   <key>LSMinimumSystemVersion</key>
   <string>$MIN_SYSTEM_VERSION</string>
   <key>NSPrincipalClass</key>
