@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private let presentation = WindowPresentation()
     private var escapeMonitor: Any?
+    private let islandPill = IslandPillController()
+    private var pillProgressObserver: AnyCancellable?
     private var pendingHide: DispatchWorkItem?
     private let preferences = PreferencesStore()
     private var window: SpotlightWindow?
@@ -43,8 +45,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installStatusItem()
         installEscapeMonitor()
+        islandPill.onOpen = { [weak self] in self?.presentReadyWindow(activate: true) }
+        pillProgressObserver = model.$downloadProgress
+            .receive(on: RunLoop.main)
+            .sink { [weak self] progress in self?.islandPill.update(progress: progress) }
+        model.onCopiedLinkStarted = { [weak self] _ in
+            guard let self, self.window?.isVisible != true else { return }
+            self.islandPill.showDownloading()
+        }
         model.onCopiedLinkFinished = { [weak self] title, message in
-            self?.notify(title: message, body: title)
+            guard let self else { return }
+            // On a Mac with an island the pill says it; elsewhere a notification does.
+            if self.islandPill.state.phase == .downloading {
+                self.islandPill.finish(label: IslandPillController.label(forStatus: message))
+            } else if self.window?.isVisible != true {
+                self.notify(title: message, body: title)
+            }
         }
         if preferences.autoDownloadCopiedLinks {
             clipboardWatcher.start()
@@ -145,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pendingHide?.cancel()
         pendingHide = nil
         window?.alphaValue = 1
+        islandPill.hide()
         if NSApp.isHidden {
             NSApp.unhide(nil)
         }
