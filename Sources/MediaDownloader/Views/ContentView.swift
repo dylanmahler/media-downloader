@@ -167,15 +167,6 @@ struct ContentView: View {
                 // Collapsed, it is the island itself, at the very top of the screen.
                 .offset(y: expanded ? 0 : -chrome.topInset)
                 .frame(width: chrome.contentWidth, height: chrome.barHeight, alignment: .top)
-                // Joins the island to the bar's top edge, so they read as one piece.
-                .overlay(alignment: .top) {
-                    IslandBridge(island: island, gap: chrome.topInset)
-                        .fill(Color.black)
-                        .frame(width: island.width + IslandBridge.fillet * 2, height: chrome.topInset + IslandBridge.fillet)
-                        .offset(y: -chrome.topInset)
-                        .opacity(expanded ? 1 : 0)
-                        .allowsHitTesting(false)
-                }
         } else {
             inputField
                 .modifier(EntranceEffect(shown: inputAppeared, animates: animates, travel: 0))
