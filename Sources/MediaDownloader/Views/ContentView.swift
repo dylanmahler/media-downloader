@@ -46,12 +46,11 @@ struct ContentView: View {
                             onSave: model.saveActiveTrim
                         )
                         .id(session.id)
-                        .modifier(EntranceEffect(
+                        .modifier(PanelEntrance(
                             shown: trimAppeared,
                             animates: animates,
-                            travel: chrome.islandSize == nil ? 12 : 0,
-                            blur: chrome.islandSize == nil ? 4 : 20,
-                            scale: chrome.islandSize == nil ? 0.97 : 0.98
+                            island: chrome.islandSize != nil,
+                            height: WindowMetrics.trimPanelHeight
                         ))
                     }
 
@@ -71,13 +70,11 @@ struct ContentView: View {
                             suppressHoverHighlight: suppressHistoryHover,
                             chrome: chrome
                         )
-                        .modifier(EntranceEffect(
+                        .modifier(PanelEntrance(
                             shown: historyAppeared,
                             animates: animates,
-                            // In island chrome the panel materialises in place under the bar, like Siri's results.
-                            travel: chrome.islandSize == nil ? 12 : 0,
-                            blur: chrome.islandSize == nil ? 4 : 20,
-                            scale: chrome.islandSize == nil ? 0.97 : 0.98
+                            island: chrome.islandSize != nil,
+                            height: WindowMetrics.historyPanelHeight(itemCount: model.history.count)
                         ))
                     }
                 }
@@ -536,6 +533,40 @@ final class KeyboardEventRouter {
 
     func handle(_ event: NSEvent) -> Bool {
         handler?(event) ?? false
+    }
+}
+
+/// How a panel under the bar comes and goes. Glass chrome fades and lifts it in. Island chrome adds and
+/// removes it, so the Liquid Glass materialises in place under the bar like Siri's results: live glass
+/// ignores opacity and blur, so fading it would pop it in whole. Its space stays reserved either way, so
+/// the window never changes height mid-animation.
+private struct PanelEntrance: ViewModifier {
+    let shown: Bool
+    let animates: Bool
+    let island: Bool
+    let height: CGFloat
+
+    func body(content: Content) -> some View {
+        if island {
+            ZStack(alignment: .top) {
+                Color.clear.frame(height: height)
+                if shown {
+                    materializing(content)
+                        .transition(animates ? .opacity.combined(with: .scale(scale: 0.98, anchor: .top)) : .opacity)
+                }
+            }
+        } else {
+            content.modifier(EntranceEffect(shown: shown, animates: animates))
+        }
+    }
+
+    @ViewBuilder
+    private func materializing(_ content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffectTransition(.materialize)
+        } else {
+            content
+        }
     }
 }
 
