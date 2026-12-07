@@ -24,7 +24,7 @@ struct IslandPillView: View {
     @State private var motion = IconMotion()
 
     /// Ring and icon sit this far from the capsule's end, so the ring is concentric with it.
-    static let inset: CGFloat = 4
+    static let inset: CGFloat = 5
     /// Space between the island and the icon on its left, and the text on its right.
     static let iconGap: CGFloat = 6
     static let textGap: CGFloat = 8
@@ -59,13 +59,9 @@ struct IslandPillView: View {
     var body: some View {
         let shape = Capsule(style: .continuous)
 
-        // Each wing is as wide as what's in it; the guide keeps the gap between them on the island,
-        // so the capsule can be lopsided without the island moving off its centre.
-        ZStack(alignment: Alignment(horizontal: .islandCentre, vertical: .top)) {
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: 0)
-                .alignmentGuide(.islandCentre) { $0.width / 2 }
-
+        // Both wings are as wide as the wider one, like the island growing on an iPhone, so the pill
+        // stays centred on the camera; the panel itself is centred there.
+        Group {
             // Display-linked, so the flip and the ring move every frame rather than on progress ticks.
             TimelineView(.animation(paused: state.phase == .hidden && motion.isAtRest)) { context in
                 let _ = motion.step(time: context.date.timeIntervalSinceReferenceDate, phase: iconPhase,
@@ -77,7 +73,6 @@ struct IslandPillView: View {
             .background(shape.fill(.black))
             .contentShape(shape)
             .onTapGesture(perform: onOpen)
-            .alignmentGuide(.islandCentre) { _ in leadingWidth + Self.centreWidth(for: island) / 2 }
             // Grows from the system's island pill, a little below the screen's top edge, and lands back on it.
             .padding(.top, Self.islandTop - Self.bleed)
         }
@@ -88,7 +83,7 @@ struct IslandPillView: View {
     }
 
     private var content: some View {
-        HStack(spacing: 0) {
+        EqualWings {
             ZStack {
                 ProgressRing(progress: state.progress == nil && doneLabel == nil ? nil : motion.progress)
                     .frame(width: ring, height: ring)
@@ -139,11 +134,23 @@ struct IslandPillView: View {
     }
 }
 
-private extension HorizontalAlignment {
-    enum IslandCentre: AlignmentID {
-        static func defaultValue(in d: ViewDimensions) -> CGFloat { d[HorizontalAlignment.center] }
+/// Lays out [leading, island, trailing] with both wings as wide as the wider one: the leading wing's
+/// content sits at the left end, the trailing wing's at the right end, and the island stays in the middle.
+private struct EqualWings: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        guard sizes.count == 3 else { return .zero }
+        let side = max(sizes[0].width, sizes[2].width)
+        return CGSize(width: side * 2 + sizes[1].width, height: sizes.map(\.height).max() ?? 0)
     }
-    static let islandCentre = HorizontalAlignment(IslandCentre.self)
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let y = bounds.midY
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: y), anchor: .leading, proposal: .unspecified)
+        subviews[1].place(at: CGPoint(x: bounds.midX, y: y), anchor: .center, proposal: .unspecified)
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: y), anchor: .trailing, proposal: .unspecified)
+    }
 }
 
 private struct ProgressRing: View {
