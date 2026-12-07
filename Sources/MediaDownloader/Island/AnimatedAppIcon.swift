@@ -3,106 +3,115 @@ import SwiftUI
 /// Per-frame motion for the pill's icon and ring, stepped from a display-linked timeline so nothing
 /// moves only when a progress tick arrives.
 ///
-/// The icon spins in its own plane while the whole stack leans back. A download kicks it off fast and it
-/// eases down to a cruise; each layer chases the one behind it on a spring, so the layers fan out while
-/// it's fast and stack up again as it slows. When done it rolls on to the next upright turn and stops
-/// without overshoot, then flattens and shows the check.
+/// The tile is tossed like a card: each toss flips it over around its vertical axis with a burst of speed
+/// that bleeds off, landing face up exactly on a whole turn. A download opens with a double flip, then
+/// tosses once every `tossInterval`. When done, one last flip lands showing the check. The screen and arrow
+/// trail the tile slightly, so the layers separate while it's fast and line up as it lands.
 final class IconMotion {
     enum Phase: Equatable { case idle, downloading, done }
 
-    /// Spin of the back layer, then each layer in front of it, in degrees.
+    /// Flip of the tile, then the screen and the arrow, in degrees around the vertical axis.
     private(set) var layers: [Double] = [0, 0, 0]
     private var velocities: [Double] = [0, 0, 0]
     /// Lean back, in degrees.
     private(set) var tilt: Double = 0
     /// The ring's progress, gliding toward the real value.
     private(set) var progress: Double = 0
-    /// True once a finished spin has come to rest upright.
+    /// True once the finishing flip has turned past edge-on, so it lands showing the check.
+    private(set) var showsCheck = false
+    /// True once a finished flip has landed face up.
     private(set) var settled = true
 
     private var phase: Phase = .idle
     private var lastTime: Double?
-    private var settleTarget: Double?
+    private var target: Double = 0
+    private var nextToss: Double = 0
 
-    static let cruise: Double = 1.2 * 360
-    static let kick: Double = 3 * 360
-    static let lean: Double = 22
-    /// Stiffness of the settle; it can't overshoot as long as it has more than `cruise / settleRate` degrees left.
-    static let settleRate: Double = 14
-    /// How tightly each layer follows the one behind it.
-    static let follow: Double = 30
+    static let lean: Double = 18
+    /// How fast a toss lands: the angle closes on its target as e^(-rate·t), fastest at the start.
+    static let rate: Double = 6
+    static let tossInterval: Double = 1.3
+    /// How tightly the screen and arrow follow the tile.
+    static let follow: Double = 34
 
-    /// How fast the spin is relative to the kick, 0...1; the layers spread with it.
-    var speed: Double { min(abs(velocities[0]) / Self.kick, 1) }
-
-    /// A value copy for drawing; SwiftUI only redraws a view whose inputs change, so the view can't take this class.
-    var pose: IconPose { IconPose(layers: layers, tilt: tilt, speed: speed) }
+    /// How fast it's flipping, 0...1, for the highlight and the slight lift.
+    var speed: Double { min(abs(velocities[0]) / (Self.rate * 720), 1) }
 
     var isAtRest: Bool { phase != .downloading && settled && tilt < 0.05 }
 
-    func step(time: Double, phase newPhase: Phase, progress target: Double?, reduceMotion: Bool) {
+    var pose: IconPose { IconPose(layers: layers, tilt: tilt, speed: speed) }
+
+    func step(time: Double, phase newPhase: Phase, progress progressValue: Double?, reduceMotion: Bool) {
         let dt = lastTime.map { min(max(time - $0, 0), 1.0 / 30) } ?? 0
         lastTime = time
 
         if newPhase != phase {
-            if newPhase == .downloading {
-                velocities[0] = max(velocities[0], Self.kick)
-                settled = false
-            }
-            settleTarget = nil
             phase = newPhase
+            switch newPhase {
+            case .downloading:
+                showsCheck = false
+                toss(turns: 2)
+                nextToss = time + Self.tossInterval + 0.4
+            case .done:
+                toss(turns: 1)
+            case .idle:
+                break
+            }
+        }
+        if phase == .downloading, time >= nextToss {
+            toss(turns: 1)
+            nextToss = time + Self.tossInterval
         }
 
         if reduceMotion {
             layers = [0, 0, 0]
             velocities = [0, 0, 0]
+            target = 0
             settled = true
+            if phase == .done { showsCheck = true }
         } else {
-            stepSpin(dt: dt)
+            stepFlip(dt: dt)
         }
 
         let leanTarget = phase == .downloading ? Self.lean : 0
-        tilt += (leanTarget - tilt) * (1 - exp(-dt * 7))
+        tilt += (leanTarget - tilt) * (1 - exp(-dt * 6))
 
-        let progressTarget = phase == .done ? 1 : (target ?? 0)
+        let progressTarget = phase == .done ? 1 : (progressValue ?? 0)
         if phase == .downloading, progressTarget < progress - 0.25 { progress = progressTarget } // a new download
         progress += (progressTarget - progress) * (1 - exp(-dt * 8))
     }
 
-    private func stepSpin(dt: Double) {
-        guard dt > 0 else { return }
-        if phase == .downloading {
-            // Ease out from the kick to cruising speed.
-            velocities[0] += (Self.cruise - velocities[0]) * (1 - exp(-dt * 3))
-            layers[0] += velocities[0] * dt
-        } else if !settled {
-            if settleTarget == nil {
-                let runway = abs(velocities[0]) / Self.settleRate + 30
-                settleTarget = ((layers[0] + runway) / 360).rounded(.up) * 360
-            }
-            let k = Self.settleRate
-            let target = settleTarget!
-            velocities[0] += (k * k * (target - layers[0]) - 2 * k * velocities[0]) * dt
-            layers[0] += velocities[0] * dt
-        }
+    /// Adds whole turns to the landing angle and throws the tile toward it. Starting at `rate` times the
+    /// distance left, a critically damped spring closes on the target without ever passing it.
+    private func toss(turns: Double) {
+        // Mid-flight, add the turns past where it was going to land.
+        target = (settled ? 0 : target) + turns * 360
+        velocities[0] = Self.rate * (target - layers[0])
+        settled = false
+    }
 
-        // Each layer follows the one behind it, critically damped, in small steps so it stays stable.
+    private func stepFlip(dt: Double) {
+        guard dt > 0, !settled else { return }
+        // Small steps keep the stiff springs stable at any frame rate.
         let substeps = 4
         let h = dt / Double(substeps)
+        let k = Self.rate
         let w = Self.follow
         for _ in 0..<substeps {
+            velocities[0] += (k * k * (target - layers[0]) - 2 * k * velocities[0]) * h
+            layers[0] += velocities[0] * h
             for i in 1..<layers.count {
                 velocities[i] += (w * w * (layers[i - 1] - layers[i]) - 2 * w * velocities[i]) * h
                 layers[i] += velocities[i] * h
             }
         }
 
-        if phase != .downloading, let target = settleTarget,
-           layers.allSatisfy({ abs($0 - target) < 1.5 }), velocities.allSatisfy({ abs($0) < 30 }) {
-            // Upright again; drop the full turns so the numbers stay small.
+        if phase == .done, target - layers[0] < 180 { showsCheck = true }
+
+        if layers.allSatisfy({ abs($0 - target) < 1.5 }), velocities.allSatisfy({ abs($0) < 30 }) {
             layers = [0, 0, 0]
             velocities = [0, 0, 0]
-            settleTarget = nil
+            target = 0
             settled = true
         }
     }
@@ -121,33 +130,37 @@ struct AnimatedAppIcon: View {
     var showsCheck: Bool
     var size: CGFloat = 26
 
+    private static let perspective: CGFloat = 0.6
+
     var body: some View {
         let tile = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
         let screenInset = size * 0.15
         let screen = RoundedRectangle(cornerRadius: size * 0.225 - screenInset, style: .continuous)
         let spread = motion.speed
-        // Leaning back, the front layers sit a touch higher, as if stacked.
-        let lift = size * 0.05 * (motion.tilt / IconMotion.lean)
+        let tileFacesUs = cos(motion.layers[0] * .pi / 180) >= 0
 
         ZStack {
             ZStack {
-                tile.fill(Color(red: 0.98, green: 0.80, blue: 0.24))
-                HStack {
-                    Capsule().fill(.black.opacity(0.75)).frame(width: size * 0.035, height: size * 0.3)
-                    Spacer()
-                    Capsule().fill(.black.opacity(0.75)).frame(width: size * 0.035, height: size * 0.3)
+                // The back of the tile is a darker, plain yellow, so a flip reads as a flip.
+                tile.fill(tileFacesUs ? Color(red: 0.98, green: 0.80, blue: 0.24) : Color(red: 0.78, green: 0.58, blue: 0.12))
+                if tileFacesUs {
+                    HStack {
+                        Capsule().fill(.black.opacity(0.75)).frame(width: size * 0.035, height: size * 0.3)
+                        Spacer()
+                        Capsule().fill(.black.opacity(0.75)).frame(width: size * 0.035, height: size * 0.3)
+                    }
+                    .padding(.horizontal, size * 0.05)
                 }
-                .padding(.horizontal, size * 0.05)
-                // A highlight that sweeps round with the spin.
+                // A glint that sweeps across as it turns.
                 LinearGradient(
-                    colors: [.clear, .white.opacity(0.3 * spread), .clear],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
+                    colors: [.clear, .white.opacity(0.35 * spread), .clear],
+                    startPoint: UnitPoint(x: sin(motion.layers[0] * .pi / 180) * 0.8, y: 0),
+                    endPoint: UnitPoint(x: 1 + sin(motion.layers[0] * .pi / 180) * 0.8, y: 1)
                 )
-                .rotationEffect(.degrees(-motion.layers[0]))
                 .clipShape(tile)
                 .blendMode(.plusLighter)
             }
-            .rotationEffect(.degrees(motion.layers[0]))
+            .rotation3DEffect(.degrees(motion.layers[0]), axis: (x: 0, y: 1, z: 0), perspective: Self.perspective)
 
             ZStack {
                 screen.fill(.black)
@@ -155,22 +168,22 @@ struct AnimatedAppIcon: View {
             }
             .padding(.horizontal, screenInset)
             .padding(.vertical, size * 0.06)
-            .rotationEffect(.degrees(motion.layers[1]))
-            .offset(y: -lift)
+            .opacity(faces(motion.layers[1]) && tileFacesUs ? 1 : 0)
+            .rotation3DEffect(.degrees(motion.layers[1]), axis: (x: 0, y: 1, z: 0), perspective: Self.perspective)
 
             Image(systemName: showsCheck ? "checkmark" : "arrow.down")
                 .font(.system(size: size * 0.42, weight: .heavy, design: .rounded))
                 .foregroundStyle(.white)
                 .shadow(color: Color.orange.opacity(0.9), radius: size * 0.08)
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce, value: showsCheck)
-                .rotationEffect(.degrees(motion.layers[2]))
-                .offset(y: -lift * 2)
+                .opacity(faces(motion.layers[2]) && tileFacesUs ? 1 : 0)
+                .rotation3DEffect(.degrees(motion.layers[2]), axis: (x: 0, y: 1, z: 0), perspective: Self.perspective)
         }
         .frame(width: size, height: size)
-        .scaleEffect(1 + 0.08 * spread)
+        .scaleEffect(1 + 0.06 * spread)
         .rotation3DEffect(.degrees(motion.tilt), axis: (x: 1, y: 0, z: 0), anchor: .center, perspective: 0.5)
     }
+
+    private func faces(_ degrees: Double) -> Bool { cos(degrees * .pi / 180) >= 0 }
 }
 
 /// The warm dot grid on the icon's screen, brightest at the top.

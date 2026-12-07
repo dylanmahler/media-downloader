@@ -25,90 +25,106 @@ struct IslandPillView: View {
 
     /// Ring and icon sit this far from the capsule's end, so the ring is concentric with it.
     static let inset: CGFloat = 4
-    /// How wide each side of the island is while downloading and once done.
-    /// Equal wings either side, so the island stays centred, like a compact Live Activity.
-    static let downloadingSide: CGFloat = 52
-    static let doneSide: CGFloat = 124
+    /// Space between the island and the icon on its left, and the text on its right.
+    static let iconGap: CGFloat = 6
+    static let textGap: CGFloat = 8
+    /// The system island at rest, measured on screen: 31pt tall from 9pt down to the camera housing's
+    /// bottom, and 1pt wider than the camera gap. The system draws it over every window, so the pill
+    /// matches it exactly and its outline disappears into ours. (A system Live Activity, such as a screen
+    /// recording, widens the island to 116 × 34; apps can't see or cover that.)
+    static let islandTop: CGFloat = 9
+    /// Room either side of the island the window allows for, wide enough for the longest label.
+    static let maxSide: CGFloat = 150
 
     /// The pill is the island itself widening: the system island's height, from the screen's top edge.
     static func height(for island: CGSize) -> CGFloat { island.height }
     /// The span the system island pill covers (measured: about twice the camera's width). Nothing is drawn in it.
-    static func centreWidth(for island: CGSize) -> CGFloat { island.width * 2 }
-    static func maxWidth(for island: CGSize) -> CGFloat { centreWidth(for: island) + doneSide * 2 }
+    static func centreWidth(for island: CGSize) -> CGFloat { island.width + 1 }
+    static func maxWidth(for island: CGSize) -> CGFloat { centreWidth(for: island) + maxSide * 2 }
 
     private var height: CGFloat { Self.height(for: island) }
+    private var capsuleHeight: CGFloat { height - Self.islandTop }
+    private var ring: CGFloat { capsuleHeight - Self.inset * 2 }
     private var isShown: Bool { state.phase != .hidden }
     private var doneLabel: String? {
         if case .done(let label) = state.phase { return label }
         return nil
     }
 
-    private var side: CGFloat {
-        switch state.phase {
-        case .hidden: return 0
-        case .downloading: return Self.downloadingSide
-        case .done: return Self.doneSide
-        }
-    }
+    /// The left wing: the ring in the capsule's end, concentric with it.
+    private var leadingWidth: CGFloat { isShown ? Self.inset + ring + Self.iconGap : 0 }
 
     var body: some View {
         let shape = Capsule(style: .continuous)
 
-        Color.clear
-            // Grows from the system's island pill, a little below the screen's top edge, and lands back on it.
-            .frame(width: Self.centreWidth(for: island) + side * 2, height: height - WindowChrome.islandPillTop)
-            .overlay {
-                // Display-linked, so the spin and the ring move every frame rather than on progress ticks.
-                TimelineView(.animation(paused: state.phase == .hidden && motion.isAtRest)) { context in
-                    let _ = motion.step(time: context.date.timeIntervalSinceReferenceDate, phase: iconPhase,
-                                        progress: state.progress, reduceMotion: reduceMotion)
-                    content
-                }
+        // Each wing is as wide as what's in it; the guide keeps the gap between them on the island,
+        // so the capsule can be lopsided without the island moving off its centre.
+        ZStack(alignment: Alignment(horizontal: .islandCentre, vertical: .top)) {
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: 0)
+                .alignmentGuide(.islandCentre) { $0.width / 2 }
+
+            // Display-linked, so the flip and the ring move every frame rather than on progress ticks.
+            TimelineView(.animation(paused: state.phase == .hidden && motion.isAtRest)) { context in
+                let _ = motion.step(time: context.date.timeIntervalSinceReferenceDate, phase: iconPhase,
+                                    progress: state.progress, reduceMotion: reduceMotion)
+                content
             }
+            .frame(height: capsuleHeight)
             .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !isShown))
             .contentShape(shape)
             .onTapGesture(perform: onOpen)
-            .padding(.top, WindowChrome.islandPillTop)
-            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
-            // No overshoot, so it never jumps past the island.
-            .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 1), value: state.phase)
-            .environment(\.colorScheme, .dark)
+            .alignmentGuide(.islandCentre) { _ in leadingWidth + Self.centreWidth(for: island) / 2 }
+            // Grows from the system's island pill, a little below the screen's top edge, and lands back on it.
+            .padding(.top, Self.islandTop)
+        }
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+        // No overshoot, so it never jumps past the island.
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 1), value: state.phase)
+        .environment(\.colorScheme, .dark)
     }
 
     private var content: some View {
-        let ring = height - WindowChrome.islandPillTop - Self.inset * 2
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             ZStack {
                 ProgressRing(progress: state.progress == nil && doneLabel == nil ? nil : motion.progress)
                     .frame(width: ring, height: ring)
-                AnimatedAppIcon(motion: motion.pose, showsCheck: doneLabel != nil && motion.settled, size: ring - 12)
-                    .frame(width: ring - 12, height: ring - 12)
+                AnimatedAppIcon(motion: motion.pose, showsCheck: doneLabel != nil && motion.showsCheck, size: ring - 8)
+                    .frame(width: ring - 8, height: ring - 8)
             }
             .frame(width: ring, height: ring)
             .padding(.leading, Self.inset)
-            .frame(width: side, alignment: .leading)
+            .frame(width: leadingWidth, alignment: .leading)
 
             // The island itself; nothing is drawn under it.
             Color.clear.frame(width: Self.centreWidth(for: island))
 
-            Group {
-                if let doneLabel {
-                    Text(doneLabel)
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .transition(.opacity.combined(with: .offset(x: -6)))
-                } else {
-                    // Counts up with the ring instead of jumping on each tick.
-                    Text(state.progress == nil ? "…" : "\(Int((motion.progress * 100).rounded()))%")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.85))
-                }
-            }
-            .padding(.leading, Self.inset * 2)
-            .frame(width: side, alignment: .leading)
+            trailing
+                .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.leading, Self.textGap)
+                // Text ends as far from the capsule's end as it sits from its top and bottom.
+                .padding(.trailing, (capsuleHeight - 16) / 2)
+                .frame(width: isShown ? nil : 0, alignment: .leading)
+                .clipped()
         }
         .opacity(isShown ? 1 : 0)
+    }
+
+    @ViewBuilder
+    private var trailing: some View {
+        if let doneLabel {
+            Text(doneLabel)
+                .foregroundStyle(.white)
+                .transition(.opacity)
+        } else {
+            // Counts up with the ring instead of jumping on each tick; sized for "100%" so the pill holds still.
+            Text(state.progress == nil ? "…" : "\(Int((motion.progress * 100).rounded()))%")
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 36, alignment: .trailing)
+                .transition(.opacity)
+        }
     }
 
     private var iconPhase: IconMotion.Phase {
@@ -118,6 +134,13 @@ struct IslandPillView: View {
         case .done: return .done
         }
     }
+}
+
+private extension HorizontalAlignment {
+    enum IslandCentre: AlignmentID {
+        static func defaultValue(in d: ViewDimensions) -> CGFloat { d[HorizontalAlignment.center] }
+    }
+    static let islandCentre = HorizontalAlignment(IslandCentre.self)
 }
 
 private struct ProgressRing: View {
