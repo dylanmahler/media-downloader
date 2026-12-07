@@ -35,9 +35,9 @@ struct IslandPillView: View {
     static let islandTop: CGFloat = 9
     /// The pill's top edge. The physical cutout reaches higher than the software island drawn over it
     /// (screenshots only show the latter), so the pill starts near the screen's edge to clear it.
-    static let pillTop: CGFloat = 4.5
+    static let pillTop: CGFloat = 3
     /// How far the pill hangs below the camera cutout, so the cutout's bottom curve sits inside our black.
-    static let overhang: CGFloat = 2
+    static let overhang: CGFloat = 1
     /// Room either side of the island the window allows for, wide enough for the longest label.
     static let maxSide: CGFloat = 150
 
