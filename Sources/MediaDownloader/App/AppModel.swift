@@ -196,8 +196,9 @@ final class AppModel: ObservableObject {
             throw TrimExportError.invalidRange
         }
 
-        if session.item.gifPath != nil {
-            let outputURL = await trimExporter.gifSaveURL(for: session.fileURL, selection: selection)
+        if let gifPath = session.item.gifPath {
+            // Beside the GIF, not beside its MP4 (kept in the app's own storage).
+            let outputURL = await trimExporter.gifSaveURL(for: URL(fileURLWithPath: gifPath), selection: selection)
             return try await trimExporter.exportGIF(sourceURL: session.fileURL, selection: selection, to: outputURL)
         }
 
@@ -300,15 +301,29 @@ final class AppModel: ObservableObject {
             } else {
                 thumbnailPath = try? await thumbnailGenerator.thumbnailPath(for: result.fileURL)
             }
+            // A GIF lands in the downloads folder as the .gif alone. A single GIF keeps its MP4 in the
+            // app's own storage for trimming; a post's converted MP4s are removed.
+            var mediaURL = result.fileURL
             let gifURL = result.isAnimatedGIF ? await convertToGIF(result.fileURL) : nil
+            if gifURL != nil, let folder = try? GIFSources.folder(), let stashed = GIFSources.stash(result.fileURL, in: folder) {
+                mediaURL = stashed
+            }
+            var files = result.files
+            if !result.animatedGIFs.isEmpty {
+                var gifs: [URL: URL] = [:]
+                for video in files where result.animatedGIFs.contains(video) {
+                    gifs[video] = await convertToGIF(video)
+                }
+                files = GIFSources.replacing(files, with: gifs)
+            }
             let item = DownloadItem(
                 sourceURL: sourceURL,
                 title: result.title,
-                filePath: result.fileURL.path,
+                filePath: files.first?.path ?? mediaURL.path,
                 thumbnailPath: thumbnailPath?.path,
                 createdAt: Date(),
                 gifPath: gifURL?.path,
-                filePaths: result.files.isEmpty ? nil : result.files.map(\.path)
+                filePaths: files.isEmpty ? nil : files.map(\.path)
             )
 
             history.insert(item, at: 0)
