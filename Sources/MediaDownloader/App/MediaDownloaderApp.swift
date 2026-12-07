@@ -113,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presentReadyWindow(activate: false)
     }
 
-    /// When Esc (or a click away) last closed the window.
+    /// When the window last finished closing via hideWindow (Esc or the menu bar icon).
     private var lastHide: Date?
     private static let reopenGrace: TimeInterval = 1.5
 
