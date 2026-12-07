@@ -33,10 +33,11 @@ struct IslandPillView: View {
     /// matches it exactly and its outline disappears into ours. (A system Live Activity, such as a screen
     /// recording, widens the island to 116 × 34; apps can't see or cover that.)
     static let islandTop: CGFloat = 9
-    /// Half a point past the island above and below, so its antialiased edge never shows past ours.
-    static let bleed: CGFloat = 0.5
+    /// The pill's top edge. The physical cutout reaches higher than the software island drawn over it
+    /// (screenshots only show the latter), so the pill starts near the screen's edge to clear it.
+    static let pillTop: CGFloat = 3
     /// How far the pill hangs below the camera cutout, so the cutout's bottom curve sits inside our black.
-    static let overhang: CGFloat = 5
+    static let overhang: CGFloat = 3
     /// Room either side of the island the window allows for, wide enough for the longest label.
     static let maxSide: CGFloat = 150
 
@@ -47,7 +48,7 @@ struct IslandPillView: View {
     static func maxWidth(for island: CGSize) -> CGFloat { centreWidth(for: island) + maxSide * 2 }
 
     private var height: CGFloat { Self.height(for: island) }
-    private var capsuleHeight: CGFloat { height - Self.islandTop + Self.bleed + Self.overhang }
+    private var capsuleHeight: CGFloat { height + Self.overhang - Self.pillTop }
     private var ring: CGFloat { capsuleHeight - Self.inset * 2 }
     private var isShown: Bool { state.phase != .hidden }
     private var doneLabel: String? {
@@ -76,7 +77,7 @@ struct IslandPillView: View {
             .contentShape(shape)
             .onTapGesture(perform: onOpen)
             // Grows from the system's island pill, a little below the screen's top edge, and lands back on it.
-            .padding(.top, Self.islandTop - Self.bleed)
+            .padding(.top, Self.pillTop)
         }
         .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         // No overshoot, so it never jumps past the island.
