@@ -182,8 +182,29 @@ extension View {
         switch chrome {
         case .glass:
             glassSurface(shape)
-        case .island:
+        case .island, .notch:
             modifier(IslandSurface(shape: shape, fade: .panel))
         }
+    }
+}
+
+/// The bar's shape: a capsule, or on a notch a capsule with its top flattened against the screen's edge.
+/// The radius follows the shape's size, so it still collapses to the cutout's own size.
+struct CutoutBarShape: InsettableShape {
+    var flatTop: Bool
+    var insetAmount: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let rect = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        guard flatTop else { return Capsule(style: .continuous).path(in: rect) }
+        let radius = min(rect.width, rect.height) / 2
+        return UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous)
+            .path(in: rect)
+    }
+
+    func inset(by amount: CGFloat) -> CutoutBarShape {
+        var shape = self
+        shape.insetAmount += amount
+        return shape
     }
 }

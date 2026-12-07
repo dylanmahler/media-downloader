@@ -146,18 +146,19 @@ struct ContentView: View {
         if let island = chrome.islandSize {
             // Starts as the island itself, then stretches out sideways (and a little down) to wrap it.
             let expanded = islandExpanded || !animates
-            let shape = Capsule(style: .continuous)
+            // A capsule round an island; square on top on a notch, so no menu bar shows in its upper corners.
+            let shape = CutoutBarShape(flatTop: chrome.isNotch)
             Color.clear
                 .frame(
                     width: expanded ? chrome.contentWidth : island.width,
-                    height: expanded ? chrome.barHeight : island.height - WindowChrome.islandPillTop
+                    height: expanded ? chrome.barHeight : island.height - chrome.cutoutTop
                 )
                 // The field rides inside the growing bubble and is clipped to it.
                 .overlay {
                     ZStack {
                         // The cover stays on the island while the bubble's top drops below the screen edge.
                         IslandCover(island: island)
-                            .offset(y: expanded ? -chrome.topInset : -WindowChrome.islandPillTop)
+                            .offset(y: expanded ? -chrome.topInset : -chrome.cutoutTop)
                         inputField
                             .opacity(inputAppeared ? 1 : 0)
                             // Full size, resolving in only once the bar is nearly out, so no edge clips it.
@@ -167,7 +168,7 @@ struct ContentView: View {
                 .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !expanded))
                 // Collapsed, it sits exactly on the system's island pill, so the growth starts from it
                 // rather than jumping above it.
-                .offset(y: expanded ? 0 : WindowChrome.islandPillTop - chrome.topInset)
+                .offset(y: expanded ? 0 : chrome.cutoutTop - chrome.topInset)
                 .frame(width: chrome.contentWidth, height: chrome.barHeight, alignment: .top)
         } else {
             inputField

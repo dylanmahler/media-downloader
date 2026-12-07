@@ -28,4 +28,38 @@ final class WindowMetricsTests: XCTestCase {
         XCTAssertEqual(WindowChrome.glass.contentWidth, 680)
         XCTAssertEqual(island.contentHeight(historyCount: 1, showsTrim: true), 8 + 92 + 8 + 520 + 8 + 76 + 40)
     }
+
+    func testCutoutKindComesFromItsWidth() {
+        // Dylan's MacBook Pro (Mac17,10) reports a 59 × 40 cutout; notched MacBooks report about 185 × 32.
+        XCTAssertEqual(ScreenCutout.classify(CGSize(width: 59, height: 40)), .island(CGSize(width: 59, height: 40)))
+        XCTAssertEqual(ScreenCutout.classify(CGSize(width: 185, height: 32)), .notch(CGSize(width: 185, height: 32)))
+    }
+
+    func testNotchBubbleStartsAtTheScreenEdge() {
+        let notch = WindowChrome.notch(CGSize(width: 185, height: 32))
+        XCTAssertEqual(notch.islandSize, CGSize(width: 185, height: 32))
+        XCTAssertEqual(notch.topInset, 0)
+        XCTAssertEqual(notch.cutoutTop, 0)
+        // The same text row below the cutout as the island bar.
+        XCTAssertEqual(notch.barHeight, 32 + 60)
+        XCTAssertEqual(notch.contentWidth, 520)
+        // The island keeps its measured offsets.
+        XCTAssertEqual(WindowChrome.island(CGSize(width: 59, height: 40)).cutoutTop, 6)
+    }
+
+    func testPillGeometryPerPlacement() {
+        let island = PillPlacement.island(CGSize(width: 59, height: 40))
+        // Unchanged from the tuned island pill: 7pt down, 34pt tall, 60pt gap for the island.
+        XCTAssertEqual(IslandPillView.top(for: island), 7)
+        XCTAssertEqual(IslandPillView.capsuleHeight(for: island), 34)
+        XCTAssertEqual(IslandPillView.centreWidth(for: island), 60)
+
+        let notch = PillPlacement.notch(CGSize(width: 185, height: 32))
+        XCTAssertEqual(IslandPillView.top(for: notch), 0)
+        XCTAssertEqual(IslandPillView.capsuleHeight(for: notch), 33)
+        XCTAssertEqual(IslandPillView.centreWidth(for: notch), 185)
+
+        XCTAssertEqual(IslandPillView.capsuleHeight(for: .floating), 32)
+        XCTAssertEqual(IslandPillView.centreWidth(for: .floating), 0)
+    }
 }
