@@ -21,6 +21,9 @@ enum MediaDownloaderApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
+    private let presentation = WindowPresentation()
+    private var escapeMonitor: Any?
+    private var pendingHide: DispatchWorkItem?
     private let preferences = PreferencesStore()
     private var window: SpotlightWindow?
     private var setupWindow: SpotlightWindow?
@@ -39,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installStatusItem()
+        installEscapeMonitor()
         model.onCopiedLinkFinished = { [weak self] title, message in
             self?.notify(title: message, body: title)
         }
@@ -68,8 +72,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidResignActive(_ notification: Notification) {
         // Dragging a row out into another app can deactivate this one mid-drag; keep the source window.
         guard !FileDragSource.isDragging else { return }
+        pendingHide?.cancel()
+        pendingHide = nil
+        presentation.close()
         window?.orderOut(nil)
         setupWindow?.orderOut(nil)
+    }
+
+    /// Esc is caught before the text field or SwiftUI can swallow it, so one press always acts:
+    /// it closes the trim panel if one is open, otherwise hides the window.
+    private func installEscapeMonitor() {
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.keyCode == 53, event.modifierFlags.shortcutModifiers.isEmpty,
+                  let window = self.window, event.window === window else {
+                return event
+            }
+            if self.model.activeTrimSession != nil {
+                self.model.closeTrim()
+            } else {
+                self.hideWindow()
+            }
+            return nil
+        }
+    }
+
+    /// Plays the close animation, then orders the window out and hands focus back to the previous app.
+    private func hideWindow() {
+        guard let window, window.isVisible, pendingHide == nil else { return }
+        presentation.close()
+        let delay = presentation.reduceMotion ? 0.1 : presentation.closeDuration
+        // The island bar ends as a black pill over the system's own island; it dissolves into it over the
+        // last beat rather than vanishing in one frame.
+        let dissolve = presentation.chrome.islandSize == nil ? 0 : 0.1
+        let work = DispatchWorkItem { [weak self] in
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = dissolve
+                window.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                guard let self, self.pendingHide != nil else { return }
+                self.pendingHide = nil
+                window.orderOut(nil)
+                window.alphaValue = 1
+                NSApp.hide(nil)
+            })
+        }
+        pendingHide = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay - dissolve, execute: work)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -94,12 +142,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentWindow(activate: Bool) {
+        pendingHide?.cancel()
+        pendingHide = nil
+        window?.alphaValue = 1
         if NSApp.isHidden {
             NSApp.unhide(nil)
         }
         let window = makeWindowIfNeeded()
-        placeWindowOnCurrentDisplay(window)
-        window.makeKeyAndOrderFront(nil)
+
+        if window.isVisible && presentation.isOpen {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            // Size and place the window for its final content before it shows, so nothing shifts as it opens.
+            let screen = currentDisplay()
+            presentation.chrome = WindowChrome.forScreen(screen)
+            let height = presentation.chrome.contentHeight(
+                historyCount: model.history.count,
+                showsTrim: model.activeTrimSession != nil
+            )
+            let isIsland = presentation.chrome.islandSize != nil
+            // Island: above the system's own island, so the bar covers it the way Siri's does.
+            window.level = isIsland ? .screenSaver : .normal
+            // The island surface is always black, so AppKit controls (the text field) need dark text colours.
+            window.appearance = isIsland ? NSAppearance(named: .darkAqua) : nil
+            window.setFrame(frame(forHeight: height, on: screen), display: false)
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.makeKeyAndOrderFront(nil)
+            presentation.open()
+        }
 
         if activate {
             NSApp.activate(ignoringOtherApps: true)
@@ -124,24 +194,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return window
         }
 
-        // Starts at the input bar's height; ContentView reports the real height once it lays out.
-        let windowSize = NSSize(width: Self.windowWidth, height: 64 + ContentView.shadowInset * 2)
+        let windowSize = NSSize(width: Self.windowWidth, height: WindowChrome.glass.contentHeight(historyCount: 0, showsTrim: false))
 
         let contentView = NSHostingView(
             rootView: ContentView(
                 model: model,
+                presentation: presentation,
                 onContentHeightChange: { [weak self] height in
                     self?.fitWindow(toContentHeight: height)
                 },
                 onHide: { [weak self] in
-                    self?.window?.orderOut(nil)
-                    // Hiding the app returns focus to whatever was in front before it.
-                    NSApp.hide(nil)
+                    self?.hideWindow()
                 }
             )
             .frame(width: Self.windowWidth)
         )
         contentView.sizingOptions = []
+        // The island window overlaps the camera housing; without this its content is laid out inside the
+        // housing's safe area and the bar slides off the top of the screen.
+        contentView.safeAreaRegions = []
 
         let window = SpotlightWindow(
             contentRect: NSRect(origin: .zero, size: windowSize),
@@ -158,7 +229,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.level = .normal
         window.collectionBehavior = [.moveToActiveSpace]
         window.title = "Media Downloader"
-        placeWindowOnCurrentDisplay(window)
 
         self.window = window
         return window
@@ -225,21 +295,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ))
     }
 
-    private func currentDisplayVisibleFrame() -> NSRect {
+    private func currentDisplay() -> NSScreen? {
         let mouseLocation = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouseLocation) } ?? NSScreen.main
-        return screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 900, height: 1060)
+        return NSScreen.screens.first { $0.frame.contains(mouseLocation) } ?? NSScreen.main
     }
 
-    /// The 680pt panels plus the shadow inset on each side.
-    private static let windowWidth: CGFloat = 680 + ContentView.shadowInset * 2
+    private func currentDisplayVisibleFrame() -> NSRect {
+        currentDisplay()?.visibleFrame ?? NSRect(x: 0, y: 0, width: 900, height: 1060)
+    }
 
-    /// Spotlight-style: centred horizontally, top edge a fifth of the way down, growing downward.
-    private func placeWindowOnCurrentDisplay(_ window: NSWindow) {
-        let visibleFrame = currentDisplayVisibleFrame()
-        let size = window.frame.size
+    /// The panels plus the shadow inset on each side.
+    private static let windowWidth: CGFloat = WindowMetrics.contentWidth + WindowMetrics.shadowInset * 2
+
+    /// Island chrome: fused to the top edge, centred on the island.
+    /// Glass: Spotlight-style, top edge a fifth of the way down. Either way it grows downward.
+    private func frame(forHeight height: CGFloat, on screen: NSScreen?) -> NSRect {
+        let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 900, height: 1060)
+        let visibleFrame = screen?.visibleFrame ?? screenFrame
+        let width = Self.windowWidth
+        let height = min(ceil(height), screenFrame.height)
+
+        if presentation.chrome.islandSize != nil, let screen {
+            let left = screen.auxiliaryTopLeftArea?.width ?? 0
+            let islandWidth = presentation.chrome.islandSize?.width ?? 0
+            let islandMidX = screenFrame.minX + left + islandWidth / 2
+            return NSRect(x: islandMidX - width / 2, y: screenFrame.maxY - height, width: width, height: height)
+        }
+
         let top = visibleFrame.maxY - visibleFrame.height * 0.2
-        window.setFrameOrigin(NSPoint(x: visibleFrame.midX - size.width / 2, y: top - size.height))
+        return NSRect(x: visibleFrame.midX - width / 2, y: top - height, width: width, height: height)
     }
 
     private var pendingShrink: DispatchWorkItem?
@@ -251,8 +335,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pendingShrink?.cancel()
         pendingShrink = nil
 
-        let screenHeight = window.screen?.visibleFrame.height ?? currentDisplayVisibleFrame().height
-        let target = min(ceil(height), screenHeight)
+        let screenHeight = window.screen?.frame.height ?? currentDisplayVisibleFrame().height
+        // Never shorter than the layout the chrome asks for, so the shadow below the panels is not cut off
+        // while a panel is still materialising.
+        let expected = presentation.chrome.contentHeight(
+            historyCount: model.history.count,
+            showsTrim: model.activeTrimSession != nil
+        )
+        let target = min(ceil(max(height, expected)), screenHeight)
         let apply = { [weak window] in
             guard let window, abs(window.frame.height - target) > 0.5 else { return }
             var frame = window.frame
@@ -310,7 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let visibleWindow = [window, setupWindow].compactMap { $0 }.first { $0.isVisible }
         if let visibleWindow, NSApp.isActive {
-            visibleWindow.orderOut(nil)
+            if visibleWindow === window { hideWindow() } else { visibleWindow.orderOut(nil) }
         } else {
             presentReadyWindow(activate: true)
         }
@@ -389,6 +479,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 final class SpotlightWindow: NSWindow {
+    /// Borderless and allowed over the menu bar, so the island chrome can sit flush with the top edge.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+
     override var canBecomeKey: Bool {
         true
     }

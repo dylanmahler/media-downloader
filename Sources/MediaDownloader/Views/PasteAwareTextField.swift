@@ -4,6 +4,7 @@ import SwiftUI
 struct PasteAwareTextField: NSViewRepresentable {
     @Binding var text: String
     let placeholder: String
+    var fontSize: CGFloat = 21
     let onSubmit: () -> Void
     let onPaste: () -> Void
     let onTab: () -> Void
@@ -17,8 +18,9 @@ struct PasteAwareTextField: NSViewRepresentable {
         textField.drawsBackground = false
         textField.isEditable = true
         textField.isSelectable = true
-        textField.font = .systemFont(ofSize: 21, weight: .regular)
+        textField.font = .systemFont(ofSize: fontSize, weight: .regular)
         textField.textColor = .labelColor
+        textField.placeholderFontSize = fontSize
         textField.setAdaptivePlaceholder(placeholder)
         textField.lineBreakMode = .byTruncatingMiddle
         textField.usesSingleLineMode = true
@@ -37,6 +39,10 @@ struct PasteAwareTextField: NSViewRepresentable {
         }
 
         nsView.onPaste = onPaste
+        if nsView.placeholderFontSize != fontSize {
+            nsView.placeholderFontSize = fontSize
+            nsView.font = .systemFont(ofSize: fontSize, weight: .regular)
+        }
         nsView.setAdaptivePlaceholder(placeholder)
     }
 
@@ -103,13 +109,28 @@ final class PastingTextField: NSTextField {
         }
     }
 
+    var placeholderFontSize: CGFloat = 21
+
+    private static let truncatingTail: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }()
+
     func setAdaptivePlaceholder(_ value: String) {
         adaptivePlaceholder = value
+        // Resolve the colour against this field's own appearance, which can differ from the app's (island chrome is dark).
+        var color = NSColor.labelColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            color = NSColor(cgColor: NSColor.labelColor.withAlphaComponent(0.62).cgColor) ?? .labelColor
+        }
         placeholderAttributedString = NSAttributedString(
             string: value,
             attributes: [
-                .foregroundColor: NSColor.labelColor.withAlphaComponent(0.62),
-                .font: NSFont.systemFont(ofSize: 21, weight: .regular)
+                .foregroundColor: color,
+                .font: NSFont.systemFont(ofSize: placeholderFontSize, weight: .regular),
+                // A narrow field (beside the island) ends the hint with an ellipsis instead of cutting it.
+                .paragraphStyle: Self.truncatingTail
             ]
         )
     }

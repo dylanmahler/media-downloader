@@ -17,9 +17,9 @@ struct HistoryRowView: View {
     @State private var fileDrag = FileDragSource()
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             ThumbnailView(path: item.thumbnailPath)
-                .frame(width: 72, height: 54)
+                .frame(width: WindowMetrics.thumbnailHeight * 4 / 3, height: WindowMetrics.thumbnailHeight)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.sourceURL)
@@ -51,10 +51,10 @@ struct HistoryRowView: View {
             }
             .opacity(isKeyboardSelected ? 1 : 0.72)
         }
-        .padding(.horizontal, 8)
-        .frame(height: 74)
+        .padding(WindowMetrics.rowPadding)
+        .frame(height: WindowMetrics.rowHeight)
         .background {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: WindowMetrics.rowRadius, style: .continuous)
                 .fill(isKeyboardSelected ? Color.primary.opacity(0.055) : Color.clear)
         }
         .contentShape(Rectangle())
@@ -202,7 +202,7 @@ private struct ThumbnailView: View {
                 }
             }
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: WindowMetrics.thumbnailRadius, style: .continuous))
         }
         .aspectRatio(4.0 / 3.0, contentMode: .fit)
     }
