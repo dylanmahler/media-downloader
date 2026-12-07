@@ -15,8 +15,7 @@ Media Downloader lets you download, quickly copy, reveal, and trim videos from s
 
 1. [Download the DMG](https://github.com/dylanmahler/media-downloader/releases/latest/download/MediaDownloader-macos-arm64.dmg) (Apple silicon) and drag Media Downloader into Applications.
 2. Install the tools it runs on: `brew install yt-dlp ffmpeg` ([Homebrew](https://brew.sh) first if you don't have it). The app shows a setup screen until both are found.
-3. The build isn't notarized yet, so macOS will block the first launch. Open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**. (Or run `xattr -dr com.apple.quarantine /Applications/MediaDownloader.app`.)
-4. Press **⇧⌘6** (or click the menu bar icon) to open it.
+3. Press **⇧⌘6** (or click the menu bar icon) to open it.
 
 ## What's new in this fork
 
