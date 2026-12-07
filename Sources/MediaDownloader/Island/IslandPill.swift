@@ -33,6 +33,8 @@ struct IslandPillView: View {
     /// matches it exactly and its outline disappears into ours. (A system Live Activity, such as a screen
     /// recording, widens the island to 116 × 34; apps can't see or cover that.)
     static let islandTop: CGFloat = 9
+    /// Half a point past the island above and below, so its antialiased edge never shows past ours.
+    static let bleed: CGFloat = 0.5
     /// Room either side of the island the window allows for, wide enough for the longest label.
     static let maxSide: CGFloat = 150
 
@@ -43,7 +45,7 @@ struct IslandPillView: View {
     static func maxWidth(for island: CGSize) -> CGFloat { centreWidth(for: island) + maxSide * 2 }
 
     private var height: CGFloat { Self.height(for: island) }
-    private var capsuleHeight: CGFloat { height - Self.islandTop }
+    private var capsuleHeight: CGFloat { height - Self.islandTop + Self.bleed * 2 }
     private var ring: CGFloat { capsuleHeight - Self.inset * 2 }
     private var isShown: Bool { state.phase != .hidden }
     private var doneLabel: String? {
@@ -71,12 +73,13 @@ struct IslandPillView: View {
                 content
             }
             .frame(height: capsuleHeight)
-            .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !isShown))
+            // Solid black, the island's own fill, so the two read as one shape. No glass or fade.
+            .background(shape.fill(.black))
             .contentShape(shape)
             .onTapGesture(perform: onOpen)
             .alignmentGuide(.islandCentre) { _ in leadingWidth + Self.centreWidth(for: island) / 2 }
             // Grows from the system's island pill, a little below the screen's top edge, and lands back on it.
-            .padding(.top, Self.islandTop)
+            .padding(.top, Self.islandTop - Self.bleed)
         }
         .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         // No overshoot, so it never jumps past the island.
