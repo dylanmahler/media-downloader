@@ -15,11 +15,25 @@ struct HistoryRowView: View {
     let onHoverChange: (Bool) -> Void
     @State private var isHovering = false
     @State private var fileDrag = FileDragSource()
+    @State private var isHoveringThumbnail = false
+    @State private var isDraggingFile = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 12) {
-            ThumbnailView(path: item.thumbnailPath)
+            ThumbnailView(path: item.thumbnailPath, isLifted: isHoveringThumbnail && !isDraggingFile)
                 .frame(width: WindowMetrics.thumbnailHeight * 4 / 3, height: WindowMetrics.thumbnailHeight)
+                // The thumbnail is the handle: it lifts off the row on hover to say "pick me up",
+                // and sinks back while its copy is out under the pointer.
+                .scaleEffect(reduceMotion ? 1 : thumbnailScale)
+                .offset(y: reduceMotion || !isHoveringThumbnail || isDraggingFile ? 0 : -1)
+                .opacity(isDraggingFile ? 0.55 : 1)
+                .onHover { hovering in
+                    isHoveringThumbnail = hovering
+                    if hovering { NSCursor.openHand.push() } else { NSCursor.pop() }
+                }
+                .animation(.spring(response: 0.25, dampingFraction: 0.8), value: isHoveringThumbnail)
+                .animation(.spring(response: 0.25, dampingFraction: 0.8), value: isDraggingFile)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.sourceURL)
@@ -76,11 +90,21 @@ struct HistoryRowView: View {
         .animation(.easeOut(duration: 0.12), value: isKeyboardSelected)
     }
 
+    private var thumbnailScale: CGFloat {
+        if isDraggingFile { return 0.98 }
+        return isHoveringThumbnail ? 1.06 : 1
+    }
+
     private func startFileDrag() {
         let urls = item.shareFileURLs
         guard let first = urls.first else { return }
         let thumbnail = item.thumbnailPath.flatMap(NSImage.init(contentsOfFile:))
-        fileDrag.begin(fileURLs: urls, image: thumbnail ?? NSWorkspace.shared.icon(forFile: first.path))
+        fileDrag.begin(
+            fileURLs: urls,
+            image: thumbnail ?? NSWorkspace.shared.icon(forFile: first.path),
+            onStart: { isDraggingFile = true },
+            onEnd: { isDraggingFile = false }
+        )
     }
 
     private func copyFile() {
@@ -182,6 +206,7 @@ private struct IconButton: View {
 
 private struct ThumbnailView: View {
     let path: String?
+    var isLifted = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -206,6 +231,16 @@ private struct ThumbnailView: View {
             }
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: WindowMetrics.thumbnailRadius, style: .continuous))
+            .overlay {
+                // A faint top-lit rim, like light catching the edge of a lifted card.
+                RoundedRectangle(cornerRadius: WindowMetrics.thumbnailRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 0.5
+                    )
+                    .opacity(isLifted ? 1 : 0)
+            }
+            .shadow(color: .black.opacity(isLifted ? 0.35 : 0), radius: isLifted ? 8 : 0, y: isLifted ? 4 : 0)
         }
         .aspectRatio(4.0 / 3.0, contentMode: .fit)
     }
@@ -226,11 +261,19 @@ final class FileDragSource: NSObject, NSDraggingSource {
     private var pending: (urls: [URL], image: NSImage)?
     private var monitor: Any?
     private var started = false
+    private var onStart: (() -> Void)?
+    private var onEnd: (() -> Void)?
+    /// The source window's level before the drag. The island window sits above the system's drag
+    /// layer, which would draw the drag image underneath it, so it steps down for the drag.
+    private weak var sourceWindow: NSWindow?
+    private var savedLevel: NSWindow.Level?
 
     @MainActor
-    func begin(fileURLs: [URL], image: NSImage) {
+    func begin(fileURLs: [URL], image: NSImage, onStart: @escaping () -> Void = {}, onEnd: @escaping () -> Void = {}) {
         guard !started, pending == nil, !fileURLs.isEmpty else { return }
         pending = (fileURLs, image)
+        self.onStart = onStart
+        self.onEnd = onEnd
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
             guard let self else { return event }
             if event.type == .leftMouseDragged, let pending = self.pending {
@@ -246,24 +289,110 @@ final class FileDragSource: NSObject, NSDraggingSource {
     private func startSession(urls: [URL], image: NSImage, event: NSEvent) {
         pending = nil
         removeMonitor()
-        guard let view = event.window?.contentView else { return }
+        guard let window = event.window, let view = window.contentView else { return }
 
         started = true
         Self.isDragging = true
+        if window.level > .popUpMenu {
+            sourceWindow = window
+            savedLevel = window.level
+            window.level = .popUpMenu
+        }
+        onStart?()
+        NSCursor.closedHand.set()
+
+        let preview = Self.preview(for: image, count: urls.count)
         let location = view.convert(event.locationInWindow, from: nil)
-        let size = NSSize(width: 72, height: 54)
-        // One dragging item per file, stacked under the pointer, so a post drops all its photos.
+        let frame = NSRect(
+            x: location.x - preview.size.width / 2,
+            y: location.y - preview.size.height / 2,
+            width: preview.size.width,
+            height: preview.size.height
+        )
+        // One dragging item per file so a post drops all its photos; the first carries the picture.
         let items = urls.enumerated().map { offset, url -> NSDraggingItem in
             let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-            let shift = CGFloat(min(offset, 3)) * 4
-            item.setDraggingFrame(
-                NSRect(x: location.x - size.width / 2 + shift, y: location.y - size.height / 2 - shift, width: size.width, height: size.height),
-                contents: image
-            )
+            item.setDraggingFrame(frame, contents: offset == 0 ? preview : nil)
             return item
         }
         let session = view.beginDraggingSession(with: items, event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = true
+        session.draggingFormation = .none
+    }
+
+    /// The thumbnail as a lifted card: rounded, shadowed, and for a post a small stack with its count.
+    static func preview(for image: NSImage, count: Int) -> NSImage {
+        let card = NSSize(width: 72, height: 54)
+        let radius: CGFloat = 8
+        let margin: CGFloat = 14
+        let layers = min(count, 3)
+        let step: CGFloat = 4
+        let stack = CGFloat(layers - 1) * step
+        let size = NSSize(width: card.width + stack + margin * 2, height: card.height + stack + margin * 2)
+
+        return NSImage(size: size, flipped: true) { _ in
+            for layer in (0..<layers).reversed() {
+                let origin = NSPoint(x: margin + CGFloat(layer) * step, y: margin + stack - CGFloat(layer) * step)
+                let rect = NSRect(origin: origin, size: card)
+                let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+
+                NSGraphicsContext.saveGraphicsState()
+                let shadow = NSShadow()
+                shadow.shadowColor = .black.withAlphaComponent(0.35)
+                shadow.shadowBlurRadius = 8
+                shadow.shadowOffset = NSSize(width: 0, height: -4)
+                shadow.set()
+                NSColor.darkGray.setFill()
+                path.fill()
+                NSGraphicsContext.restoreGraphicsState()
+
+                NSGraphicsContext.saveGraphicsState()
+                path.addClip()
+                Self.drawFilling(image, in: rect)
+                if layer > 0 {
+                    NSColor.black.withAlphaComponent(0.25 * CGFloat(layer)).setFill()
+                    rect.fill()
+                }
+                NSGraphicsContext.restoreGraphicsState()
+                NSColor.white.withAlphaComponent(0.18).setStroke()
+                let rim = NSBezierPath(roundedRect: rect.insetBy(dx: 0.25, dy: 0.25), xRadius: radius - 0.25, yRadius: radius - 0.25)
+                rim.lineWidth = 0.5
+                rim.stroke()
+            }
+
+            if count > 1 {
+                let text = NSAttributedString(string: "\(count)", attributes: [
+                    .font: NSFont.systemFont(ofSize: 11, weight: .semibold).rounded,
+                    .foregroundColor: NSColor.white,
+                ])
+                let badgeHeight: CGFloat = 18
+                let badgeWidth = max(badgeHeight, text.size().width + 10)
+                let badge = NSRect(
+                    x: margin + stack + card.width - badgeWidth / 2 - 2,
+                    y: margin - badgeHeight / 2 + 2,
+                    width: badgeWidth,
+                    height: badgeHeight
+                )
+                NSColor.systemBlue.setFill()
+                NSBezierPath(roundedRect: badge, xRadius: badgeHeight / 2, yRadius: badgeHeight / 2).fill()
+                text.draw(at: NSPoint(x: badge.midX - text.size().width / 2, y: badge.midY - text.size().height / 2))
+            }
+            return true
+        }
+    }
+
+    private static func drawFilling(_ image: NSImage, in rect: NSRect) {
+        guard image.size.width > 0, image.size.height > 0 else { return }
+        let scale = max(rect.width / image.size.width, rect.height / image.size.height)
+        let drawn = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+        image.draw(
+            in: NSRect(x: rect.midX - drawn.width / 2, y: rect.midY - drawn.height / 2, width: drawn.width, height: drawn.height),
+            from: .zero,
+            operation: .sourceOver,
+            fraction: 1,
+            respectFlipped: true,
+            hints: [.interpolation: NSImageInterpolation.high.rawValue]
+        )
     }
 
     @MainActor
@@ -287,6 +416,23 @@ final class FileDragSource: NSObject, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         started = false
-        MainActor.assumeIsolated { Self.isDragging = false }
+        MainActor.assumeIsolated {
+            Self.isDragging = false
+            if let window = sourceWindow, let savedLevel {
+                window.level = savedLevel
+            }
+            sourceWindow = nil
+            savedLevel = nil
+            onEnd?()
+            onEnd = nil
+            onStart = nil
+        }
+    }
+}
+
+private extension NSFont {
+    var rounded: NSFont {
+        guard let descriptor = fontDescriptor.withDesign(.rounded) else { return self }
+        return NSFont(descriptor: descriptor, size: pointSize) ?? self
     }
 }
