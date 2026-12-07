@@ -35,6 +35,8 @@ struct IslandPillView: View {
     static let islandTop: CGFloat = 9
     /// Half a point past the island above and below, so its antialiased edge never shows past ours.
     static let bleed: CGFloat = 0.5
+    /// How far the pill hangs below the camera cutout, so the cutout's bottom curve sits inside our black.
+    static let overhang: CGFloat = 3
     /// Room either side of the island the window allows for, wide enough for the longest label.
     static let maxSide: CGFloat = 150
 
@@ -45,7 +47,7 @@ struct IslandPillView: View {
     static func maxWidth(for island: CGSize) -> CGFloat { centreWidth(for: island) + maxSide * 2 }
 
     private var height: CGFloat { Self.height(for: island) }
-    private var capsuleHeight: CGFloat { height - Self.islandTop + Self.bleed * 2 }
+    private var capsuleHeight: CGFloat { height - Self.islandTop + Self.bleed + Self.overhang }
     private var ring: CGFloat { capsuleHeight - Self.inset * 2 }
     private var isShown: Bool { state.phase != .hidden }
     private var doneLabel: String? {
