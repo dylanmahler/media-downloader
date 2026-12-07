@@ -172,7 +172,8 @@ struct ContentView: View {
                 .frame(width: chrome.contentWidth, height: chrome.barHeight, alignment: .top)
         } else {
             inputField
-                .modifier(EntranceEffect(shown: inputAppeared, animates: animates, travel: 0))
+                // Fades in place: no scale, so the glass bar's edges don't creep outward as it appears.
+                .modifier(EntranceEffect(shown: inputAppeared, animates: animates, travel: 0, scale: 1))
         }
     }
 
@@ -547,8 +548,7 @@ final class KeyboardEventRouter {
     }
 }
 
-/// How a panel under the bar comes and goes. Glass chrome fades and lifts it in. Island chrome adds and
-/// removes it, so the Liquid Glass materialises in place under the bar like Siri's results: live glass
+/// How a panel under the bar comes and goes. Both chromes add and remove it in place; so the Liquid Glass materialises in place under the bar like Siri's results: live glass
 /// ignores opacity and blur, so fading it would pop it in whole. Its space stays reserved either way, so
 /// the window never changes height mid-animation.
 private struct PanelEntrance: ViewModifier {
@@ -567,7 +567,15 @@ private struct PanelEntrance: ViewModifier {
                 }
             }
         } else {
-            content.modifier(EntranceEffect(shown: shown, animates: animates))
+            // Glass: inserted in its reserved space and faded, never scaled or lifted. Live glass ignores
+            // opacity, so moving the content inside it read as the layout shifting under a still pane.
+            ZStack(alignment: .top) {
+                Color.clear.frame(height: height)
+                if shown {
+                    materializing(content)
+                        .transition(.opacity)
+                }
+            }
         }
     }
 

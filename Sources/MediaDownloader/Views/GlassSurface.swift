@@ -188,7 +188,8 @@ extension View {
     }
 }
 
-/// The bar's shape: a capsule, or on a notch a capsule with its top flattened against the screen's edge.
+/// The bar's shape: a capsule, or on a notch the notch's own outline grown wider: flush with the screen's
+/// top edge, flaring out into it through concave corners like the hardware notch, and round below.
 /// The radius follows the shape's size, so it still collapses to the cutout's own size.
 struct CutoutBarShape: InsettableShape {
     var flatTop: Bool
@@ -197,14 +198,43 @@ struct CutoutBarShape: InsettableShape {
     func path(in rect: CGRect) -> Path {
         let rect = rect.insetBy(dx: insetAmount, dy: insetAmount)
         guard flatTop else { return Capsule(style: .continuous).path(in: rect) }
-        let radius = min(rect.width, rect.height) / 2
-        return UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous)
-            .path(in: rect)
+        return NotchShape(bottomRadius: min(rect.width, rect.height) / 2).path(in: rect)
     }
 
     func inset(by amount: CGFloat) -> CutoutBarShape {
         var shape = self
         shape.insetAmount += amount
         return shape
+    }
+}
+
+/// A notch's outline: the body fills the rect with rounded bottom corners, and along the top edge it flares
+/// outward past the rect's sides through concave fillets, the way the hardware notch meets the screen edge.
+/// The flares draw outside the rect, so give the view room either side.
+struct NotchShape: Shape {
+    /// The concave fillet where the shape meets the screen's top edge.
+    static let flare: CGFloat = 10
+    var bottomRadius: CGFloat
+    var flare: CGFloat = NotchShape.flare
+
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width, h = rect.height
+        guard w > 0, h > 0 else { return Path() }
+        let flare = min(self.flare, h / 2)
+        let bottom = max(0, min(bottomRadius, w / 2, h - flare))
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX - flare, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX + flare, y: rect.minY))
+        // Concave: tangent to the top edge, turning down into the right side.
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
+                    tangent2End: CGPoint(x: rect.maxX, y: rect.maxY), radius: flare)
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY),
+                    tangent2End: CGPoint(x: rect.minX, y: rect.maxY), radius: bottom)
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY),
+                    tangent2End: CGPoint(x: rect.minX, y: rect.minY), radius: bottom)
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY),
+                    tangent2End: CGPoint(x: rect.minX - flare, y: rect.minY), radius: flare)
+        path.closeSubpath()
+        return path
     }
 }
