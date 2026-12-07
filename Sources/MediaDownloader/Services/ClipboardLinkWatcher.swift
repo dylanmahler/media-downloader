@@ -26,7 +26,10 @@ enum CopiedLinkDetector {
         case "vm.tiktok.com", "vt.tiktok.com":
             isMedia = parts.count == 1
         case "instagram.com":
-            isMedia = parts.count >= 2 && ["p", "reel", "reels", "tv"].contains(parts[0])
+            // instagram.com/p/CODE/, and the newer instagram.com/username/p/CODE/ that sharing now copies.
+            let kinds = ["p", "reel", "reels", "tv"]
+            isMedia = (parts.count >= 2 && kinds.contains(parts[0]))
+                || (parts.count >= 3 && kinds.contains(parts[1]))
         case "youtube.com":
             isMedia = (parts == ["watch"] && components.queryItems?.contains { $0.name == "v" } == true)
                 || (parts.count == 2 && parts[0] == "shorts")

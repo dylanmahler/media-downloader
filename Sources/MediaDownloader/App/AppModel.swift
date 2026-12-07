@@ -69,12 +69,12 @@ final class AppModel: ObservableObject {
     }
 
     func copyFile(_ item: DownloadItem) {
-        ClipboardService.copyFile(URL(fileURLWithPath: item.shareFilePath))
+        ClipboardService.copyFiles(item.shareFileURLs)
         statusMessage = "Copied \(item.displayName)."
     }
 
     func revealInFinder(_ item: DownloadItem) {
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.shareFilePath)])
+        NSWorkspace.shared.activateFileViewerSelecting(item.shareFileURLs)
     }
 
     func openSourceURL(_ item: DownloadItem) {
@@ -183,6 +183,7 @@ final class AppModel: ObservableObject {
     }
 
     func editTrim(_ item: DownloadItem) {
+        guard item.isTrimmable else { return }
         activeTrimSession = ActiveTrimSession(item: item)
     }
 
@@ -290,7 +291,10 @@ final class AppModel: ObservableObject {
             }
             downloadProgress = nil
             let thumbnailPath: URL?
-            if let artworkURL = result.artworkURL {
+            let photo = result.files.first { DownloadItem.photoExtensions.contains($0.pathExtension.lowercased()) }
+            if result.files.first == photo, let photo {
+                thumbnailPath = try? await thumbnailGenerator.thumbnailPath(forArtwork: photo, named: photo)
+            } else if let artworkURL = result.artworkURL {
                 thumbnailPath = try? await thumbnailGenerator.thumbnailPath(forArtwork: artworkURL, named: result.fileURL)
                 try? FileManager.default.removeItem(at: artworkURL)
             } else {
@@ -303,15 +307,20 @@ final class AppModel: ObservableObject {
                 filePath: result.fileURL.path,
                 thumbnailPath: thumbnailPath?.path,
                 createdAt: Date(),
-                gifPath: gifURL?.path
+                gifPath: gifURL?.path,
+                filePaths: result.files.isEmpty ? nil : result.files.map(\.path)
             )
 
             history.insert(item, at: 0)
             historyStore.save(history)
-            ClipboardService.copyFile(URL(fileURLWithPath: item.shareFilePath))
-            activeTrimSession = ActiveTrimSession(item: item)
+            ClipboardService.copyFiles(item.shareFileURLs)
+            if item.isTrimmable {
+                activeTrimSession = ActiveTrimSession(item: item)
+            }
             inputText = ""
-            if gifURL != nil {
+            if let summary = item.contentSummary {
+                statusMessage = "Downloaded \(summary.lowercased()) and copied."
+            } else if gifURL != nil {
                 statusMessage = "Downloaded GIF and copied."
             } else if item.isAudio {
                 statusMessage = "Downloaded audio and copied."
