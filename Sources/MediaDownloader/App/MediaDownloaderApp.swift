@@ -106,8 +106,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        // Something can re-activate the app right after Esc hides it; reopening then made Esc need two
+        // presses. A deliberate open (hotkey, menu bar icon, pill) doesn't come through here.
+        if pendingHide != nil { return }
+        if let lastHide, Date().timeIntervalSince(lastHide) < Self.reopenGrace { return }
         presentReadyWindow(activate: false)
     }
+
+    /// When Esc (or a click away) last closed the window.
+    private var lastHide: Date?
+    private static let reopenGrace: TimeInterval = 1.5
 
     func applicationDidResignActive(_ notification: Notification) {
         // Dragging a row out into another app can deactivate this one mid-drag; keep the source window.
@@ -151,6 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }, completionHandler: { [weak self] in
                 guard let self, self.pendingHide != nil else { return }
                 self.pendingHide = nil
+                self.lastHide = Date()
                 window.orderOut(nil)
                 window.alphaValue = 1
                 NSApp.hide(nil)
