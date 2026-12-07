@@ -35,7 +35,7 @@ struct IslandPillView: View {
     static let islandTop: CGFloat = 9
     /// The pill's top edge. The physical cutout reaches higher than the software island drawn over it
     /// (screenshots only show the latter), so the pill starts near the screen's edge to clear it.
-    static let pillTop: CGFloat = 3
+    static let pillTop: CGFloat = 7
     /// How far the pill hangs below the camera cutout, so the cutout's bottom curve sits inside our black.
     static let overhang: CGFloat = 1
     /// Room either side of the island the window allows for, wide enough for the longest label.
@@ -121,8 +121,10 @@ struct IslandPillView: View {
                 .transition(.opacity)
         } else {
             // Counts up with the ring instead of jumping on each tick; sized for "100%" so the pill holds still.
-            Text(state.progress == nil ? "…" : "\(Int((motion.progress * 100).rounded()))%")
-                .foregroundStyle(.white.opacity(0.85))
+            // Nothing until the first progress arrives; the slot keeps its width so the pill doesn't jump.
+            Text("\(Int((motion.progress * 100).rounded()))%")
+                .foregroundStyle(.white.opacity(state.progress == nil ? 0 : 0.85))
+                .animation(.easeOut(duration: 0.2), value: state.progress == nil)
                 .frame(width: 36, alignment: .trailing)
                 .transition(.opacity)
         }
