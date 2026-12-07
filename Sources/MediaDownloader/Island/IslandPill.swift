@@ -21,6 +21,7 @@ struct IslandPillView: View {
     let island: CGSize
     let onOpen: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var motion = IconMotion()
 
     /// Ring and icon sit this far from the capsule's end, so the ring is concentric with it.
     static let inset: CGFloat = 4
@@ -57,7 +58,12 @@ struct IslandPillView: View {
             // Grows from the system's island pill, a little below the screen's top edge, and lands back on it.
             .frame(width: Self.centreWidth(for: island) + side * 2, height: height - WindowChrome.islandPillTop)
             .overlay {
-                content
+                // Display-linked, so the spin and the ring move every frame rather than on progress ticks.
+                TimelineView(.animation(paused: state.phase == .hidden && motion.isAtRest)) { context in
+                    let _ = motion.step(time: context.date.timeIntervalSinceReferenceDate, phase: iconPhase,
+                                        progress: state.progress, reduceMotion: reduceMotion)
+                    content
+                }
             }
             .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !isShown))
             .contentShape(shape)
@@ -73,10 +79,10 @@ struct IslandPillView: View {
         let ring = height - WindowChrome.islandPillTop - Self.inset * 2
         return HStack(spacing: 0) {
             ZStack {
-                ProgressRing(progress: doneLabel != nil ? 1 : state.progress)
+                ProgressRing(progress: state.progress == nil && doneLabel == nil ? nil : motion.progress)
                     .frame(width: ring, height: ring)
-                AnimatedAppIcon(phase: iconPhase, size: ring - 10)
-                    .frame(width: ring - 10, height: ring - 10)
+                AnimatedAppIcon(motion: motion.pose, showsCheck: doneLabel != nil && motion.settled, size: ring - 12)
+                    .frame(width: ring - 12, height: ring - 12)
             }
             .frame(width: ring, height: ring)
             .padding(.leading, Self.inset)
@@ -93,17 +99,10 @@ struct IslandPillView: View {
                         .lineLimit(1)
                         .transition(.opacity.combined(with: .offset(x: -6)))
                 } else {
-                    Group {
-                        if let progress = state.progress {
-                            Text(progress, format: .percent.precision(.fractionLength(0)))
-                                .contentTransition(.numericText(value: progress))
-                        } else {
-                            Text("…")
-                        }
-                    }
-                    .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.85))
-                    .animation(.easeOut(duration: 0.2), value: state.progress)
+                    // Counts up with the ring instead of jumping on each tick.
+                    Text(state.progress == nil ? "…" : "\(Int((motion.progress * 100).rounded()))%")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.85))
                 }
             }
             .padding(.leading, Self.inset * 2)
@@ -112,7 +111,7 @@ struct IslandPillView: View {
         .opacity(isShown ? 1 : 0)
     }
 
-    private var iconPhase: AnimatedAppIcon.Phase {
+    private var iconPhase: IconMotion.Phase {
         switch state.phase {
         case .hidden: return .idle
         case .downloading: return .downloading
@@ -131,7 +130,6 @@ private struct ProgressRing: View {
                 .trim(from: 0, to: max(progress ?? 0, 0.02))
                 .stroke(Color(red: 0.98, green: 0.80, blue: 0.24), style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.spring(response: 0.5, dampingFraction: 0.9), value: progress)
         }
     }
 }
