@@ -60,13 +60,14 @@ enum ScreenCutout: Equatable {
     }
 
     /// For previewing other Macs' layouts on this one: `defaults write <bundle id> SimulatedCutout notch`
-    /// (a 185 × 32 notch) or `none` (an external display). Delete the key to go back to the real screen.
+    /// (a 185pt notch) or `none` (an external display). Delete the key to go back to the real screen.
     static var simulated: String? { UserDefaults.standard.string(forKey: "SimulatedCutout") }
 
     static func of(_ screen: NSScreen) -> ScreenCutout? {
         switch simulated {
         case "none": return nil
-        case "notch": return .notch(CGSize(width: 185, height: 32))
+        // As tall as this screen's own cutout, if any, so the real one doesn't poke out below it.
+        case "notch": return .notch(CGSize(width: 185, height: max(32, screen.safeAreaInsets.top)))
         default: break
         }
         let height = screen.safeAreaInsets.top

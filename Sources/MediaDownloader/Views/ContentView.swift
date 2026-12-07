@@ -146,7 +146,8 @@ struct ContentView: View {
         if let island = chrome.islandSize {
             // Starts as the island itself, then stretches out sideways (and a little down) to wrap it.
             let expanded = islandExpanded || !animates
-            let shape = Capsule(style: .continuous)
+            // A capsule round an island; square on top on a notch, so no menu bar shows in its upper corners.
+            let shape = CutoutBarShape(flatTop: chrome.isNotch)
             Color.clear
                 .frame(
                     width: expanded ? chrome.contentWidth : island.width,
