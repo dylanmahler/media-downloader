@@ -234,6 +234,7 @@ final class AppModel: ObservableObject {
     private var copiedLinkQueue: [String] = []
     /// Called with the finished status message for downloads started from a copied link.
     var onCopiedLinkFinished: ((String, String) -> Void)?
+    var onCopiedLinkStarted: ((String) -> Void)?
 
     /// A media link was copied anywhere on the Mac: download it in the background.
     func downloadCopiedLink(_ url: String) {
@@ -251,6 +252,7 @@ final class AppModel: ObservableObject {
         defer { isDrainingCopiedLinks = false }
         while !isDownloading, !copiedLinkQueue.isEmpty {
             let url = copiedLinkQueue.removeFirst()
+            onCopiedLinkStarted?(url)
             await startDownloadIfNeeded(url)
             let title = history.first(where: { $0.sourceURL == url })?.displayName ?? url
             onCopiedLinkFinished?(title, statusMessage ?? "")
