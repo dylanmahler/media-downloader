@@ -271,6 +271,7 @@ actor MediaDownloaderService {
     ) async throws -> DownloadResult {
         let count = Double(post.items.count)
         var files: [URL] = []
+        var animatedGIFs: Set<URL> = []
         for (offset, item) in post.items.enumerated() {
             let done = Double(offset)
             switch item {
@@ -282,10 +283,11 @@ actor MediaDownloaderService {
                     sourceURL: sourceURL, destinationFolder: destinationFolder, playlistItem: index
                 ) { fraction in onProgress((done + fraction) / count) }
                 files.append(video.fileURL)
+                if video.isAnimatedGIF { animatedGIFs.insert(video.fileURL) }
             }
             onProgress((done + 1) / count)
         }
-        return DownloadResult(fileURL: files[0], title: post.title, files: files)
+        return DownloadResult(fileURL: files[0], title: post.title, files: files, animatedGIFs: animatedGIFs)
     }
 
     private func savePhoto(_ url: URL, named name: String, in folder: URL) async throws -> URL {
