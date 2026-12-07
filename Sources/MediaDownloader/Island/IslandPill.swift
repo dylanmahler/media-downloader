@@ -25,11 +25,15 @@ struct IslandPillView: View {
     /// Ring and icon sit this far from the capsule's end, so the ring is concentric with it.
     static let inset: CGFloat = 4
     /// How wide each side of the island is while downloading and once done.
+    /// Equal wings either side, so the island stays centred, like a compact Live Activity.
     static let downloadingSide: CGFloat = 52
-    static let doneSide: CGFloat = 150
+    static let doneSide: CGFloat = 124
 
-    static func height(for island: CGSize) -> CGFloat { (island.height * 1.35).rounded() }
-    static func maxWidth(for island: CGSize) -> CGFloat { island.width + doneSide * 2 }
+    /// The pill is the island itself widening: the system island's height, from the screen's top edge.
+    static func height(for island: CGSize) -> CGFloat { island.height }
+    /// The span the system island pill covers (measured: about twice the camera's width). Nothing is drawn in it.
+    static func centreWidth(for island: CGSize) -> CGFloat { island.width * 2 }
+    static func maxWidth(for island: CGSize) -> CGFloat { centreWidth(for: island) + doneSide * 2 }
 
     private var height: CGFloat { Self.height(for: island) }
     private var isShown: Bool { state.phase != .hidden }
@@ -51,13 +55,9 @@ struct IslandPillView: View {
 
         Color.clear
             // Grows from the system's island pill, a little below the screen's top edge, and lands back on it.
-            .frame(width: island.width + side * 2, height: (isShown ? height : island.height) - WindowChrome.islandPillTop)
+            .frame(width: Self.centreWidth(for: island) + side * 2, height: height - WindowChrome.islandPillTop)
             .overlay {
-                ZStack {
-                    IslandCover(island: island)
-                        .offset(y: -WindowChrome.islandPillTop)
-                    content
-                }
+                content
             }
             .modifier(IslandSurface(shape: shape, fade: .bar, collapsed: !isShown))
             .contentShape(shape)
@@ -75,13 +75,15 @@ struct IslandPillView: View {
             ZStack {
                 ProgressRing(progress: doneLabel != nil ? 1 : state.progress)
                     .frame(width: ring, height: ring)
-                AnimatedAppIcon(phase: iconPhase, size: ring - 12)
+                AnimatedAppIcon(phase: iconPhase, size: ring - 10)
+                    .frame(width: ring - 10, height: ring - 10)
             }
+            .frame(width: ring, height: ring)
             .padding(.leading, Self.inset)
             .frame(width: side, alignment: .leading)
 
             // The island itself; nothing is drawn under it.
-            Color.clear.frame(width: island.width)
+            Color.clear.frame(width: Self.centreWidth(for: island))
 
             Group {
                 if let doneLabel {
@@ -104,7 +106,7 @@ struct IslandPillView: View {
                     .animation(.easeOut(duration: 0.2), value: state.progress)
                 }
             }
-            .padding(.leading, WindowChrome.islandClearance)
+            .padding(.leading, Self.inset * 2)
             .frame(width: side, alignment: .leading)
         }
         .opacity(isShown ? 1 : 0)
@@ -237,9 +239,9 @@ final class IslandPillController {
 
     /// Short label for what a finished copied-link download became.
     static func label(forStatus status: String) -> String {
-        if status.hasPrefix("Downloaded GIF") { return "GIF ready · Copied" }
-        if status.hasPrefix("Downloaded audio") { return "Audio ready · Copied" }
-        if status.hasPrefix("Downloaded") { return "Saved · Copied" }
+        if status.hasPrefix("Downloaded GIF") { return "GIF copied" }
+        if status.hasPrefix("Downloaded audio") { return "Audio copied" }
+        if status.hasPrefix("Downloaded") { return "Copied" }
         return "Couldn't download"
     }
 }
