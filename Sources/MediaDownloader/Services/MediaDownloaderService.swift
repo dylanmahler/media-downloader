@@ -39,10 +39,18 @@ actor MediaDownloaderService {
         if Self.isInstagramPost(sourceURL) {
             let post = try await probeInstagramPost(sourceURL)
             if post.items != [.video(index: 1)] {
-                return try await downloadInstagramPost(post, sourceURL: sourceURL, destinationFolder: destinationFolder, onProgress: onProgress)
+                return try await downloadPost(post, sourceURL: sourceURL, destinationFolder: destinationFolder, onProgress: onProgress)
             }
         }
-        return try await downloadMedia(sourceURL: sourceURL, destinationFolder: destinationFolder, onProgress: onProgress)
+        // X serves photos outside yt-dlp's reach; its public embed data lists them.
+        if let tweetID = Self.tweetID(sourceURL), let post = await probeTweet(tweetID), post.hasPhotos {
+            return try await downloadPost(post, sourceURL: sourceURL, destinationFolder: destinationFolder, onProgress: onProgress)
+        }
+        do {
+            return try await downloadMedia(sourceURL: sourceURL, destinationFolder: destinationFolder, onProgress: onProgress)
+        } catch MediaDownloaderError.processFailed(let message) where Self.tweetID(sourceURL) != nil && message.contains("No video could be found") {
+            throw MediaDownloaderError.nothingToDownload
+        }
     }
 
     /// The ordinary yt-dlp download; `playlistItem` picks one item out of a carousel.
@@ -110,7 +118,7 @@ actor MediaDownloaderService {
 
     // MARK: Instagram posts
 
-    struct InstagramPost: Equatable {
+    struct MediaPost: Equatable {
         enum Item: Equatable {
             case photo(URL)
             /// 1-based position in the post, as yt-dlp's --playlist-items counts.
@@ -122,12 +130,73 @@ actor MediaDownloaderService {
         let uploader: String?
         let items: [Item]
 
+        var hasPhotos: Bool { items.contains { if case .photo = $0 { return true } else { return false } } }
+
         /// Files are named after the account and the post, e.g. "maohiregion_DU7OUGyiNxu_2.jpg".
         var baseName: String {
             let raw = [uploader, id].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "_")
             let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-."))
             return String(raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" })
         }
+    }
+
+    // MARK: X posts
+
+    /// The status id of an x.com or twitter.com post link.
+    nonisolated static func tweetID(_ url: String) -> String? {
+        guard let components = URLComponents(string: url.trimmingCharacters(in: .whitespacesAndNewlines)),
+              var host = components.host?.lowercased() else { return nil }
+        for prefix in ["www.", "mobile."] where host.hasPrefix(prefix) { host.removeFirst(prefix.count) }
+        guard host == "x.com" || host == "twitter.com" else { return nil }
+        let parts = components.path.split(separator: "/").map(String.init)
+        guard parts.count >= 3, parts[1] == "status", parts[2].allSatisfy(\.isNumber) else { return nil }
+        return parts[2]
+    }
+
+    private struct TweetData: Decodable {
+        struct User: Decodable { let screen_name: String? }
+        struct Media: Decodable { let type: String?; let media_url_https: String? }
+        let __typename: String?
+        let id_str: String?
+        let text: String?
+        let user: User?
+        let mediaDetails: [Media]?
+    }
+
+    /// Reads X's public embed data: photos at their original size, and videos and GIFs by their position
+    /// among the post's videos, which is how yt-dlp numbers them.
+    nonisolated static func tweetPost(json: Data) -> MediaPost? {
+        guard let tweet = try? JSONDecoder().decode(TweetData.self, from: json), tweet.__typename == "Tweet",
+              let id = tweet.id_str else { return nil }
+        var videos = 0
+        let items = (tweet.mediaDetails ?? []).compactMap { media -> MediaPost.Item? in
+            if media.type == "photo" {
+                return media.media_url_https.flatMap(URL.init(string:)).flatMap(originalPhotoURL).map(MediaPost.Item.photo)
+            }
+            videos += 1
+            return .video(index: videos)
+        }
+        return MediaPost(id: id, title: tweet.text ?? "Post", uploader: tweet.user?.screen_name, items: items)
+    }
+
+    /// pbs.twimg.com/media/ID.jpg -> pbs.twimg.com/media/ID?format=jpg&name=orig, the full-size original.
+    nonisolated static func originalPhotoURL(_ url: URL) -> URL? {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
+        components.path = (components.path as NSString).deletingPathExtension
+        components.queryItems = [URLQueryItem(name: "format", value: ext), URLQueryItem(name: "name", value: "orig")]
+        return components.url
+    }
+
+    /// Best-effort: nil when the endpoint is unreachable or the post is protected, deleted or has no media,
+    /// and yt-dlp takes over as before.
+    private func probeTweet(_ id: String) async -> MediaPost? {
+        guard let url = URL(string: "https://cdn.syndication.twimg.com/tweet-result?id=\(id)&token=a") else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return Self.tweetPost(json: data)
     }
 
     nonisolated static func isInstagramPost(_ url: String) -> Bool {
@@ -154,15 +223,15 @@ actor MediaDownloaderService {
 
     /// Reads `yt-dlp -J` for a post: each item is a video when yt-dlp found formats for it, otherwise
     /// a photo at its full-size image (yt-dlp's `thumbnail`, the uncropped original).
-    nonisolated static func instagramPost(json: Data) -> InstagramPost? {
+    nonisolated static func instagramPost(json: Data) -> MediaPost? {
         guard let top = try? JSONDecoder().decode(ProbeEntry.self, from: json) else { return nil }
         let entries = top._type == "playlist" ? (top.entries ?? []).compactMap { $0 } : [top]
-        let items = entries.enumerated().compactMap { index, entry -> InstagramPost.Item? in
+        let items = entries.enumerated().compactMap { index, entry -> MediaPost.Item? in
             if entry.formats?.isEmpty == false { return .video(index: index + 1) }
             let image = entry.thumbnail ?? entry.thumbnails?.last(where: { $0.url != nil })?.url
-            return image.flatMap(URL.init(string:)).map(InstagramPost.Item.photo)
+            return image.flatMap(URL.init(string:)).map(MediaPost.Item.photo)
         }
-        return InstagramPost(
+        return MediaPost(
             id: top.id ?? "instagram",
             title: top.title ?? "Instagram post",
             uploader: top.channel ?? top.uploader_id,
@@ -177,7 +246,7 @@ actor MediaDownloaderService {
             .contains { text.contains($0) }
     }
 
-    private func probeInstagramPost(_ sourceURL: String) async throws -> InstagramPost {
+    private func probeInstagramPost(_ sourceURL: String) async throws -> MediaPost {
         let output: String
         do {
             output = try await runProcess(
@@ -194,8 +263,8 @@ actor MediaDownloaderService {
         return post
     }
 
-    private func downloadInstagramPost(
-        _ post: InstagramPost,
+    private func downloadPost(
+        _ post: MediaPost,
         sourceURL: String,
         destinationFolder: URL,
         onProgress: @escaping @Sendable (Double) -> Void
