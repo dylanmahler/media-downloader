@@ -9,6 +9,9 @@ struct DownloadItem: Identifiable, Codable, Hashable {
     let createdAt: Date
     /// Converted .gif for X GIF downloads. The MP4 at `filePath` is kept for preview and trimming.
     let gifPath: String?
+    /// Every file of an Instagram post (photos and any videos), in order; nil for single-file downloads.
+    /// `filePath` is the first of them.
+    let filePaths: [String]?
 
     init(
         id: UUID = UUID(),
@@ -17,7 +20,8 @@ struct DownloadItem: Identifiable, Codable, Hashable {
         filePath: String,
         thumbnailPath: String?,
         createdAt: Date,
-        gifPath: String? = nil
+        gifPath: String? = nil,
+        filePaths: [String]? = nil
     ) {
         self.id = id
         self.sourceURL = sourceURL
@@ -26,6 +30,29 @@ struct DownloadItem: Identifiable, Codable, Hashable {
         self.thumbnailPath = thumbnailPath
         self.createdAt = createdAt
         self.gifPath = gifPath
+        self.filePaths = filePaths
+    }
+
+    static let photoExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "heic"]
+
+    /// A photo, or a post of several files: there's nothing to trim.
+    var isTrimmable: Bool {
+        filePaths == nil && !Self.photoExtensions.contains(URL(fileURLWithPath: filePath).pathExtension.lowercased())
+    }
+
+    /// What a post holds, for the row and the island: "Photo", "4 photos", "3 files"; nil for a single video.
+    var contentSummary: String? {
+        let paths = filePaths ?? [filePath]
+        let photos = paths.filter { Self.photoExtensions.contains(URL(fileURLWithPath: $0).pathExtension.lowercased()) }.count
+        if paths.count == 1 { return photos == 1 ? "Photo" : nil }
+        return photos == paths.count ? "\(paths.count) photos" : "\(paths.count) files"
+    }
+
+    /// The files to copy, drag or reveal: all of a post's files, otherwise the one share file. Missing files are left out.
+    var shareFileURLs: [URL] {
+        (filePaths ?? [shareFilePath])
+            .filter { FileManager.default.fileExists(atPath: $0) }
+            .map(URL.init(fileURLWithPath:))
     }
 
     var isAudio: Bool {

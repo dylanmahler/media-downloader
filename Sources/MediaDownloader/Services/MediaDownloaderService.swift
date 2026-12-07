@@ -4,6 +4,8 @@ enum MediaDownloaderError: LocalizedError {
     case missingTool(String)
     case processFailed(String)
     case missingOutputFile
+    case instagramLogin
+    case nothingToDownload
 
     var errorDescription: String? {
         switch self {
@@ -13,6 +15,10 @@ enum MediaDownloaderError: LocalizedError {
             return message.isEmpty ? "Download failed." : message
         case .missingOutputFile:
             return "Download finished but no output file was found."
+        case .instagramLogin:
+            return "Instagram needs a login for this post."
+        case .nothingToDownload:
+            return "This post has no photos or videos to download."
         }
     }
 }
@@ -29,10 +35,26 @@ actor MediaDownloaderService {
         try await requireTool("ffmpeg")
         try fileManager.createDirectory(at: destinationFolder, withIntermediateDirectories: true)
 
+        // Instagram posts can be photos or carousels, which yt-dlp lists but won't download.
+        if Self.isInstagramPost(sourceURL) {
+            let post = try await probeInstagramPost(sourceURL)
+            if post.items != [.video(index: 1)] {
+                return try await downloadInstagramPost(post, sourceURL: sourceURL, destinationFolder: destinationFolder, onProgress: onProgress)
+            }
+        }
+        return try await downloadMedia(sourceURL: sourceURL, destinationFolder: destinationFolder, onProgress: onProgress)
+    }
+
+    /// The ordinary yt-dlp download; `playlistItem` picks one item out of a carousel.
+    private func downloadMedia(
+        sourceURL: String,
+        destinationFolder: URL,
+        playlistItem: Int? = nil,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> DownloadResult {
         let startDate = Date()
-        let arguments = [
-            "yt-dlp",
-            "--no-playlist",
+        let playlist = playlistItem.map { ["--yes-playlist", "--playlist-items", String($0)] } ?? ["--no-playlist"]
+        let arguments = ["yt-dlp"] + playlist + [
             // --print implies quiet mode; --progress keeps the progress lines, one per line.
             "--progress",
             "--newline",
@@ -84,6 +106,136 @@ actor MediaDownloaderService {
         }
 
         return DownloadResult(fileURL: fileURL, title: title, isAnimatedGIF: isAnimatedGIF)
+    }
+
+    // MARK: Instagram posts
+
+    struct InstagramPost: Equatable {
+        enum Item: Equatable {
+            case photo(URL)
+            /// 1-based position in the post, as yt-dlp's --playlist-items counts.
+            case video(index: Int)
+        }
+
+        let id: String
+        let title: String
+        let uploader: String?
+        let items: [Item]
+
+        /// Files are named after the account and the post, e.g. "maohiregion_DU7OUGyiNxu_2.jpg".
+        var baseName: String {
+            let raw = [uploader, id].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "_")
+            let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-."))
+            return String(raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" })
+        }
+    }
+
+    nonisolated static func isInstagramPost(_ url: String) -> Bool {
+        guard let components = URLComponents(string: url.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = components.host?.lowercased(), host == "instagram.com" || host.hasSuffix(".instagram.com")
+        else { return false }
+        let parts = components.path.split(separator: "/")
+        return parts.prefix(2).contains("p")
+    }
+
+    private struct ProbeEntry: Decodable {
+        struct Thumbnail: Decodable { let url: String? }
+        struct Format: Decodable { let url: String? }
+        let _type: String?
+        let id: String?
+        let title: String?
+        let uploader_id: String?
+        let channel: String?
+        let formats: [Format]?
+        let thumbnail: String?
+        let thumbnails: [Thumbnail]?
+        let entries: [ProbeEntry?]?
+    }
+
+    /// Reads `yt-dlp -J` for a post: each item is a video when yt-dlp found formats for it, otherwise
+    /// a photo at its full-size image (yt-dlp's `thumbnail`, the uncropped original).
+    nonisolated static func instagramPost(json: Data) -> InstagramPost? {
+        guard let top = try? JSONDecoder().decode(ProbeEntry.self, from: json) else { return nil }
+        let entries = top._type == "playlist" ? (top.entries ?? []).compactMap { $0 } : [top]
+        let items = entries.enumerated().compactMap { index, entry -> InstagramPost.Item? in
+            if entry.formats?.isEmpty == false { return .video(index: index + 1) }
+            let image = entry.thumbnail ?? entry.thumbnails?.last(where: { $0.url != nil })?.url
+            return image.flatMap(URL.init(string:)).map(InstagramPost.Item.photo)
+        }
+        return InstagramPost(
+            id: top.id ?? "instagram",
+            title: top.title ?? "Instagram post",
+            uploader: top.channel ?? top.uploader_id,
+            items: items
+        )
+    }
+
+    /// Instagram answers a logged-out request for a private or age-gated post with one of these.
+    nonisolated static func looksLikeInstagramLogin(_ message: String) -> Bool {
+        let text = message.lowercased()
+        return ["login", "log in", "rate-limit", "cookies", "requested content is not available", "private"]
+            .contains { text.contains($0) }
+    }
+
+    private func probeInstagramPost(_ sourceURL: String) async throws -> InstagramPost {
+        let output: String
+        do {
+            output = try await runProcess(
+                executable: "/usr/bin/env",
+                arguments: ["yt-dlp", "--ignore-no-formats-error", "--dump-single-json", "--yes-playlist", sourceURL]
+            )
+        } catch MediaDownloaderError.processFailed(let message) where Self.looksLikeInstagramLogin(message) {
+            throw MediaDownloaderError.instagramLogin
+        }
+        guard let post = Self.instagramPost(json: Data(output.utf8)) else {
+            throw MediaDownloaderError.processFailed("Couldn't read this Instagram post.")
+        }
+        guard !post.items.isEmpty else { throw MediaDownloaderError.nothingToDownload }
+        return post
+    }
+
+    private func downloadInstagramPost(
+        _ post: InstagramPost,
+        sourceURL: String,
+        destinationFolder: URL,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> DownloadResult {
+        let count = Double(post.items.count)
+        var files: [URL] = []
+        for (offset, item) in post.items.enumerated() {
+            let done = Double(offset)
+            switch item {
+            case .photo(let imageURL):
+                let name = post.items.count == 1 ? post.baseName : "\(post.baseName)_\(offset + 1)"
+                files.append(try await savePhoto(imageURL, named: name, in: destinationFolder))
+            case .video(let index):
+                let video = try await downloadMedia(
+                    sourceURL: sourceURL, destinationFolder: destinationFolder, playlistItem: index
+                ) { fraction in onProgress((done + fraction) / count) }
+                files.append(video.fileURL)
+            }
+            onProgress((done + 1) / count)
+        }
+        return DownloadResult(fileURL: files[0], title: post.title, files: files)
+    }
+
+    private func savePhoto(_ url: URL, named name: String, in folder: URL) async throws -> URL {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else {
+            throw MediaDownloaderError.processFailed("Couldn't download a photo from this post.")
+        }
+        let ext: String
+        switch (response as? HTTPURLResponse)?.mimeType {
+        case "image/png": ext = "png"
+        case "image/webp": ext = "webp"
+        case "image/heic": ext = "heic"
+        default: ext = "jpg"
+        }
+        let fileURL = folder.appendingPathComponent(name).appendingPathExtension(ext)
+        try data.write(to: fileURL, options: .atomic)
+        return fileURL
     }
 
     nonisolated static let metadataPrefix = "MDL-META:"

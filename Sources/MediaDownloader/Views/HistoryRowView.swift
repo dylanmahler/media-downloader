@@ -28,7 +28,7 @@ struct HistoryRowView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
 
-                Text(item.sourceName)
+                Text([item.sourceName, item.contentSummary].compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -37,10 +37,12 @@ struct HistoryRowView: View {
             Spacer(minLength: 14)
 
             HStack(spacing: 4) {
-                IconButton(systemName: "scissors", help: "Edit trim", action: onEdit)
+                if item.isTrimmable {
+                    IconButton(systemName: "scissors", help: "Edit trim", action: onEdit)
+                }
                 IconButton(
                     systemName: copySucceeded ? "checkmark" : "doc.on.doc",
-                    help: "Copy file",
+                    help: item.shareFileURLs.count > 1 ? "Copy files" : "Copy file",
                     action: copyFile
                 )
                 MoreIconButton(
@@ -75,9 +77,10 @@ struct HistoryRowView: View {
     }
 
     private func startFileDrag() {
-        guard let url = item.dragFileURL else { return }
+        let urls = item.shareFileURLs
+        guard let first = urls.first else { return }
         let thumbnail = item.thumbnailPath.flatMap(NSImage.init(contentsOfFile:))
-        fileDrag.begin(fileURL: url, image: thumbnail ?? NSWorkspace.shared.icon(forFile: url.path))
+        fileDrag.begin(fileURLs: urls, image: thumbnail ?? NSWorkspace.shared.icon(forFile: first.path))
     }
 
     private func copyFile() {
@@ -220,18 +223,18 @@ final class FileDragSource: NSObject, NSDraggingSource {
     /// True while a row is being dragged out, so the window doesn't hide as the pointer leaves the app.
     @MainActor static private(set) var isDragging = false
 
-    private var pending: (url: URL, image: NSImage)?
+    private var pending: (urls: [URL], image: NSImage)?
     private var monitor: Any?
     private var started = false
 
     @MainActor
-    func begin(fileURL: URL, image: NSImage) {
-        guard !started, pending == nil else { return }
-        pending = (fileURL, image)
+    func begin(fileURLs: [URL], image: NSImage) {
+        guard !started, pending == nil, !fileURLs.isEmpty else { return }
+        pending = (fileURLs, image)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
             guard let self else { return event }
             if event.type == .leftMouseDragged, let pending = self.pending {
-                self.startSession(url: pending.url, image: pending.image, event: event)
+                self.startSession(urls: pending.urls, image: pending.image, event: event)
             } else if event.type == .leftMouseUp {
                 self.reset()
             }
@@ -240,21 +243,26 @@ final class FileDragSource: NSObject, NSDraggingSource {
     }
 
     @MainActor
-    private func startSession(url: URL, image: NSImage, event: NSEvent) {
+    private func startSession(urls: [URL], image: NSImage, event: NSEvent) {
         pending = nil
         removeMonitor()
         guard let view = event.window?.contentView else { return }
 
         started = true
         Self.isDragging = true
-        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
         let location = view.convert(event.locationInWindow, from: nil)
         let size = NSSize(width: 72, height: 54)
-        item.setDraggingFrame(
-            NSRect(x: location.x - size.width / 2, y: location.y - size.height / 2, width: size.width, height: size.height),
-            contents: image
-        )
-        let session = view.beginDraggingSession(with: [item], event: event, source: self)
+        // One dragging item per file, stacked under the pointer, so a post drops all its photos.
+        let items = urls.enumerated().map { offset, url -> NSDraggingItem in
+            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+            let shift = CGFloat(min(offset, 3)) * 4
+            item.setDraggingFrame(
+                NSRect(x: location.x - size.width / 2 + shift, y: location.y - size.height / 2 - shift, width: size.width, height: size.height),
+                contents: image
+            )
+            return item
+        }
+        let session = view.beginDraggingSession(with: items, event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = true
     }
 

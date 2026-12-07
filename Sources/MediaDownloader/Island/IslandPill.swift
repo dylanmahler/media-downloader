@@ -277,6 +277,13 @@ final class IslandPillController {
     static func label(forStatus status: String) -> String {
         if status.hasPrefix("Downloaded GIF") { return "GIF copied" }
         if status.hasPrefix("Downloaded audio") { return "Audio copied" }
+        // "Downloaded photo and copied." / "Downloaded 4 photos and copied." / "Downloaded 3 files and copied."
+        let start = status.index(status.startIndex, offsetBy: 11, limitedBy: status.endIndex) ?? status.endIndex
+        if status.hasPrefix("Downloaded "), let range = status.range(of: " and copied"), range.lowerBound > start {
+            let what = status[start..<range.lowerBound]
+            if what == "photo" { return "Photo copied" }
+            if what.hasSuffix(" photos") || what.hasSuffix(" files") { return "\(what) copied" }
+        }
         if status.hasPrefix("Downloaded") { return "Copied" }
         return "Couldn't download"
     }
