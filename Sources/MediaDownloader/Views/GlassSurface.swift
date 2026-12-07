@@ -182,7 +182,7 @@ extension View {
         switch chrome {
         case .glass:
             glassSurface(shape)
-        case .island:
+        case .island, .notch:
             modifier(IslandSurface(shape: shape, fade: .panel))
         }
     }
