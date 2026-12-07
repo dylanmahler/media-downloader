@@ -13,12 +13,37 @@ final class IslandPillState: ObservableObject {
     @Published var progress: Double?
 }
 
+/// Where the pill sits, from the screen it shows on.
+enum PillPlacement: Equatable {
+    /// Grows out of a Dynamic Island: geometry measured on Dylan's Mac, unchanged.
+    case island(CGSize)
+    /// Grows out of a notch: flush with the screen's top edge, flat on top like the notch itself.
+    case notch(CGSize)
+    /// No cutout (an external display, or a Mac without one): a floating capsule just below the menu bar.
+    case floating
+
+    init(cutout: ScreenCutout?) {
+        switch cutout {
+        case .island(let size): self = .island(size)
+        case .notch(let size): self = .notch(size)
+        case nil: self = .floating
+        }
+    }
+
+    /// The floating capsule's height, close to the island pill's so the content reads the same.
+    static let floatingHeight: CGFloat = 32
+    /// How far the floating capsule sits below the menu bar.
+    static let floatingGap: CGFloat = 6
+    /// Room the floating capsule's panel leaves round it for its shadow.
+    static let shadowRoom: CGFloat = 20
+}
+
 /// A dark capsule, styled like the window's island bubble, that the island stretches out into: the
 /// island sits in its middle, with the icon and ring to its left and the percent to its right. When done
 /// it widens to say what finished, then shrinks back into the island.
 struct IslandPillView: View {
     @ObservedObject var state: IslandPillState
-    let island: CGSize
+    let placement: PillPlacement
     let onOpen: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var motion = IconMotion()
@@ -45,10 +70,38 @@ struct IslandPillView: View {
     static func height(for island: CGSize) -> CGFloat { island.height }
     /// The span the system island pill covers (measured: about twice the camera's width). Nothing is drawn in it.
     static func centreWidth(for island: CGSize) -> CGFloat { island.width + 1 }
-    static func maxWidth(for island: CGSize) -> CGFloat { centreWidth(for: island) + maxSide * 2 }
 
-    private var height: CGFloat { Self.height(for: island) }
-    private var capsuleHeight: CGFloat { height + Self.overhang - Self.pillTop }
+    /// The pill's top edge, measured from the top of its panel.
+    static func top(for placement: PillPlacement) -> CGFloat {
+        switch placement {
+        case .island: return pillTop
+        case .notch: return 0
+        case .floating: return PillPlacement.shadowRoom
+        }
+    }
+
+    /// The black shape's own height.
+    static func capsuleHeight(for placement: PillPlacement) -> CGFloat {
+        switch placement {
+        case .island(let island): return height(for: island) + overhang - pillTop
+        // Hangs just past the notch's bottom edge, so the notch's lower corners sit inside our black.
+        case .notch(let notch): return notch.height + overhang
+        case .floating: return PillPlacement.floatingHeight
+        }
+    }
+
+    /// The gap in the middle where the cutout is. Nothing is drawn there.
+    static func centreWidth(for placement: PillPlacement) -> CGFloat {
+        switch placement {
+        case .island(let island): return centreWidth(for: island)
+        case .notch(let notch): return notch.width
+        case .floating: return 0
+        }
+    }
+
+    static func maxWidth(for placement: PillPlacement) -> CGFloat { centreWidth(for: placement) + maxSide * 2 }
+
+    private var capsuleHeight: CGFloat { Self.capsuleHeight(for: placement) }
     private var ring: CGFloat { capsuleHeight - Self.inset * 2 }
     private var isShown: Bool { state.phase != .hidden }
     private var doneLabel: String? {
@@ -59,8 +112,19 @@ struct IslandPillView: View {
     /// The left wing: the ring in the capsule's end, concentric with it.
     private var leadingWidth: CGFloat { isShown ? Self.inset + ring + Self.iconGap : 0 }
 
+    /// A capsule, except on a notch: square on top where it meets the screen's edge, round below, so it
+    /// reads as the notch itself widening.
+    private var shape: AnyShape {
+        if case .notch = placement {
+            let radius = capsuleHeight / 2
+            return AnyShape(UnevenRoundedRectangle(
+                bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous))
+        }
+        return AnyShape(Capsule(style: .continuous))
+    }
+
     var body: some View {
-        let shape = Capsule(style: .continuous)
+        let shape = self.shape
 
         // Both wings are as wide as the wider one, like the island growing on an iPhone, so the pill
         // stays centred on the camera; the panel itself is centred there.
@@ -74,10 +138,12 @@ struct IslandPillView: View {
             .frame(height: capsuleHeight)
             // Solid black, the island's own fill, so the two read as one shape. No glass or fade.
             .background(shape.fill(.black))
+            // Only the floating capsule has nothing to fuse with, so only it gets a shadow to lift it off the page.
+            .shadow(color: .black.opacity(placement == .floating && isShown ? 0.25 : 0), radius: 10, y: 4)
             .contentShape(shape)
             .onTapGesture(perform: onOpen)
             // Grows from the system's island pill, a little below the screen's top edge, and lands back on it.
-            .padding(.top, Self.pillTop)
+            .padding(.top, Self.top(for: placement))
         }
         .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         // No overshoot, so it never jumps past the island.
@@ -98,7 +164,7 @@ struct IslandPillView: View {
             .frame(width: leadingWidth, alignment: .leading)
 
             // The island itself; nothing is drawn under it.
-            Color.clear.frame(width: Self.centreWidth(for: island))
+            Color.clear.frame(width: Self.centreWidth(for: placement))
 
             trailing
                 .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
@@ -182,20 +248,31 @@ final class IslandPillController {
 
     static let holdDuration: TimeInterval = 2.2
 
-    /// The screen with an island, if any. On Macs without one the pill never shows.
-    private var islandScreen: (NSScreen, CGSize)? {
-        for screen in NSScreen.screens {
-            if let size = WindowChrome.islandSize(of: screen) { return (screen, size) }
+    /// The screen the pill is on while it shows.
+    private var screen: NSScreen?
+    private var screenObserver: NSObjectProtocol?
+
+    init() {
+        // Displays plugged in or out, the lid closed, or the resolution changed: put the pill back where
+        // it belongs, or move it if its screen is gone.
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.screenParametersChanged() }
         }
-        return nil
     }
 
-    var isAvailable: Bool { islandScreen != nil }
+    /// The screen the person is working on: the one under the pointer, like the main window.
+    private static func activeScreen() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+    }
 
     func showDownloading() {
-        guard let (screen, island) = islandScreen else { return }
+        guard let screen = Self.activeScreen() else { return }
         hideWork?.cancel()
-        let panel = makePanel(screen: screen, island: island)
+        self.screen = screen
+        let panel = makePanel(screen: screen)
         state.progress = nil
         panel.alphaValue = 1
         panel.orderFrontRegardless()
@@ -241,14 +318,50 @@ final class IslandPillController {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private func makePanel(screen: NSScreen, island: CGSize) -> NSPanel {
-        // Room for the widest pill plus its shadow.
-        let size = NSSize(width: IslandPillView.maxWidth(for: island) + 80, height: IslandPillView.height(for: island) + 40)
-        let left = screen.auxiliaryTopLeftArea?.width ?? (screen.frame.width - island.width) / 2
-        let midX = screen.frame.minX + left + island.width / 2
-        let frame = NSRect(x: midX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height)
+    private func screenParametersChanged() {
+        guard state.phase != .hidden, let panel else { return }
+        // Its screen may have gone (lid closed, display unplugged) or changed shape; re-place it on the
+        // same screen if it's still there, otherwise on the one the person is on now.
+        let current = screen.flatMap { old in NSScreen.screens.first { $0.displayID == old.displayID } }
+        guard let target = current ?? Self.activeScreen() else {
+            panel.orderOut(nil)
+            return
+        }
+        screen = target
+        _ = makePanel(screen: target)
+    }
 
-        if let panel {
+    /// The pill's panel frame on a screen, and how the pill is drawn there.
+    static func layout(on screen: NSScreen) -> (frame: NSRect, placement: PillPlacement) {
+        let cutout = ScreenCutout.of(screen)
+        let placement = PillPlacement(cutout: cutout)
+        // Room for the widest pill plus its shadow.
+        let width = IslandPillView.maxWidth(for: placement) + 80
+        let height = IslandPillView.top(for: placement) + IslandPillView.capsuleHeight(for: placement) + 40
+        let midX: CGFloat
+        let top: CGFloat
+        switch cutout {
+        case .some(let cutout):
+            midX = ScreenCutout.midX(on: screen, width: cutout.size.width)
+            top = screen.frame.maxY
+        case nil:
+            // Centred on the screen, just under its menu bar. With the menu bar hidden (full screen),
+            // the visible frame reaches the top, so it sits just under the screen's edge instead.
+            midX = screen.frame.midX
+            top = screen.visibleFrame.maxY - PillPlacement.floatingGap + PillPlacement.shadowRoom
+        }
+        return (NSRect(x: midX - width / 2, y: top - height, width: width, height: height), placement)
+    }
+
+    private func makePanel(screen: NSScreen) -> NSPanel {
+        let (frame, placement) = Self.layout(on: screen)
+        let rootView = IslandPillView(state: state, placement: placement) { [weak self] in
+            self?.hide()
+            self?.onOpen()
+        }
+
+        if let panel, let host = panel.contentView as? NSHostingView<IslandPillView> {
+            host.rootView = rootView
             panel.setFrame(frame, display: false)
             return panel
         }
@@ -261,10 +374,7 @@ final class IslandPillController {
         panel.level = .screenSaver
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.hidesOnDeactivate = false
-        let host = NSHostingView(rootView: IslandPillView(state: state, island: island) { [weak self] in
-            self?.hide()
-            self?.onOpen()
-        })
+        let host = NSHostingView(rootView: rootView)
         // The panel overlaps the camera housing; without this the pill is laid out inside its safe area.
         host.safeAreaRegions = []
         panel.contentView = host
@@ -286,6 +396,12 @@ final class IslandPillController {
         }
         if status.hasPrefix("Downloaded") { return "Copied" }
         return "Couldn't download"
+    }
+}
+
+private extension NSScreen {
+    var displayID: CGDirectDisplayID? {
+        deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
     }
 }
 

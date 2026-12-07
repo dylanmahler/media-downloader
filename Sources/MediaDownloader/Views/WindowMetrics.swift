@@ -37,32 +37,88 @@ enum WindowMetrics {
     }
 }
 
-/// How the window is drawn on the current screen.
-enum WindowChrome: Equatable {
-    /// Liquid Glass (frosted material before macOS 26), floating below the menu bar.
-    case glass
-    /// A dark bubble that wraps around the screen's island, like Siri: the island stretches out into it.
+/// The camera cutout at the top of a screen. macOS only reports its geometry (the gap between the two
+/// auxiliary top areas, as tall as the top safe-area inset), not what kind it is, so the kind is read
+/// from its width: a Dynamic Island is about 59pt wide, a notch about 180–200pt.
+enum ScreenCutout: Equatable {
+    /// A floating island that starts a few points below the screen's top edge.
     case island(CGSize)
+    /// A notch cut flush into the screen's top edge.
+    case notch(CGSize)
 
-    var islandSize: CGSize? {
-        if case .island(let size) = self { return size }
-        return nil
+    /// Anything wider than this is a notch. Islands measure 59pt; the narrowest notch is about 180pt.
+    static let islandMaxWidth: CGFloat = 120
+
+    var size: CGSize {
+        switch self {
+        case .island(let size), .notch(let size): return size
+        }
     }
 
-    /// The cut-out at the top of the screen, if it has one.
-    static func forScreen(_ screen: NSScreen?) -> WindowChrome {
-        guard let screen, let size = islandSize(of: screen) else { return .glass }
-        return .island(size)
+    static func classify(_ size: CGSize) -> ScreenCutout {
+        size.width <= islandMaxWidth ? .island(size) : .notch(size)
     }
 
-    static func islandSize(of screen: NSScreen) -> CGSize? {
+    /// For previewing other Macs' layouts on this one: `defaults write <bundle id> SimulatedCutout notch`
+    /// (a 185 × 32 notch) or `none` (an external display). Delete the key to go back to the real screen.
+    static var simulated: String? { UserDefaults.standard.string(forKey: "SimulatedCutout") }
+
+    static func of(_ screen: NSScreen) -> ScreenCutout? {
+        switch simulated {
+        case "none": return nil
+        case "notch": return .notch(CGSize(width: 185, height: 32))
+        default: break
+        }
         let height = screen.safeAreaInsets.top
         let left = screen.auxiliaryTopLeftArea
         let right = screen.auxiliaryTopRightArea
         guard height > 0, let left, let right, !left.isEmpty, !right.isEmpty else { return nil }
         let width = screen.frame.width - left.width - right.width
         guard width > 0 else { return nil }
-        return CGSize(width: width, height: height)
+        return classify(CGSize(width: width, height: height))
+    }
+
+    /// The cutout's horizontal centre, in screen coordinates.
+    static func midX(on screen: NSScreen, width: CGFloat) -> CGFloat {
+        if simulated != nil { return screen.frame.midX }
+        let left = screen.auxiliaryTopLeftArea?.width ?? (screen.frame.width - width) / 2
+        return screen.frame.minX + left + width / 2
+    }
+}
+
+/// How the window is drawn on the current screen.
+enum WindowChrome: Equatable {
+    /// Liquid Glass (frosted material before macOS 26), floating below the menu bar.
+    case glass
+    /// A dark bubble that wraps around the screen's island, like Siri: the island stretches out into it.
+    case island(CGSize)
+    /// The same bubble on a notched screen: flush with the top edge, so the notch grows down into it.
+    case notch(CGSize)
+
+    /// The cutout's size, island or notch. Everything that wraps a cutout keys off this.
+    var islandSize: CGSize? {
+        switch self {
+        case .island(let size), .notch(let size): return size
+        case .glass: return nil
+        }
+    }
+
+    var isNotch: Bool {
+        if case .notch = self { return true }
+        return false
+    }
+
+    /// The cutout at the top of the screen, if it has one.
+    static func forScreen(_ screen: NSScreen?) -> WindowChrome {
+        guard let screen, let cutout = ScreenCutout.of(screen) else { return .glass }
+        switch cutout {
+        case .island(let size): return .island(size)
+        case .notch(let size): return .notch(size)
+        }
+    }
+
+    static func islandSize(of screen: NSScreen) -> CGSize? {
+        ScreenCutout.of(screen)?.size
     }
 
     /// Measured from Siri's reference frames: the bar starts a little below the screen's top edge, so the
@@ -85,12 +141,23 @@ enum WindowChrome: Equatable {
 
     var barHeight: CGFloat {
         guard let islandSize else { return WindowMetrics.barHeight }
-        return Self.wrappedHeight(island: islandSize)
+        // A notch reaches the screen's edge, so the bar starts there too and keeps the same text row.
+        return isNotch ? islandSize.height + Self.islandTextRow : Self.wrappedHeight(island: islandSize)
     }
 
-    /// Glass floats with shadow room above it; the island bubble starts just below the screen's top edge.
+    /// Glass floats with shadow room above it; the island bubble starts just below the screen's top edge;
+    /// the notch bubble starts at the edge itself, so no strip of menu bar shows above it.
     var topInset: CGFloat {
-        islandSize == nil ? WindowMetrics.shadowInset : Self.islandBarTop
+        switch self {
+        case .glass: return WindowMetrics.shadowInset
+        case .island: return Self.islandBarTop
+        case .notch: return 0
+        }
+    }
+
+    /// Where the cutout's visible black starts: the island floats a little down; a notch starts at the edge.
+    var cutoutTop: CGFloat {
+        isNotch ? 0 : Self.islandPillTop
     }
 
     /// The part of the bar the island covers, plus clearance either side.

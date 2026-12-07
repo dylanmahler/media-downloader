@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self?.presentReadyWindow(activate: true)
     }
     private var hotKeyObserver: NSObjectProtocol?
+    private var screenObserver: NSObjectProtocol?
     private var statusItem: NSStatusItem?
     private var downloadingObserver: AnyCancellable?
     private lazy var clipboardWatcher = ClipboardLinkWatcher { [weak self] url in
@@ -55,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.onCopiedLinkFinished = { [weak self] title, message in
             guard let self else { return }
-            // On a Mac with an island the pill says it; elsewhere a notification does.
+            // The pill says it on any screen (island, notch or floating); a notification only if it never showed.
             if self.islandPill.state.phase == .downloading {
                 self.islandPill.finish(label: IslandPillController.label(forStatus: message))
             } else if self.window?.isVisible != true {
@@ -78,7 +79,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.updateActivationHotKey()
             }
         }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor [weak self] in
+                self?.screenParametersChanged()
+            }
+        }
         presentReadyWindow(activate: true)
+    }
+
+    /// A display was plugged in or out, the lid closed, or a resolution changed while the window is open.
+    /// If its screen still wants the same chrome, keep it in place there; if the chrome would change
+    /// (say the lid closed and it's now on a monitor), close it rather than morph mid-flight. The next
+    /// open picks the right chrome for wherever the pointer is.
+    private func screenParametersChanged() {
+        guard let window, window.isVisible, presentation.isOpen else { return }
+        let screen = window.screen ?? currentDisplay()
+        guard WindowChrome.forScreen(screen) == presentation.chrome else {
+            hideWindow()
+            return
+        }
+        window.setFrame(frame(forHeight: window.frame.height, on: screen), display: true)
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -324,7 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The panels plus the shadow inset on each side.
     private static let windowWidth: CGFloat = WindowMetrics.contentWidth + WindowMetrics.shadowInset * 2
 
-    /// Island chrome: fused to the top edge, centred on the island.
+    /// Island or notch chrome: fused to the top edge, centred on the cutout.
     /// Glass: Spotlight-style, top edge a fifth of the way down. Either way it grows downward.
     private func frame(forHeight height: CGFloat, on screen: NSScreen?) -> NSRect {
         let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 900, height: 1060)
@@ -333,9 +357,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let height = min(ceil(height), screenFrame.height)
 
         if presentation.chrome.islandSize != nil, let screen {
-            let left = screen.auxiliaryTopLeftArea?.width ?? 0
             let islandWidth = presentation.chrome.islandSize?.width ?? 0
-            let islandMidX = screenFrame.minX + left + islandWidth / 2
+            let islandMidX = ScreenCutout.midX(on: screen, width: islandWidth)
             return NSRect(x: islandMidX - width / 2, y: screenFrame.maxY - height, width: width, height: height)
         }
 
