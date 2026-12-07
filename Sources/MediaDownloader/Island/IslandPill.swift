@@ -112,13 +112,12 @@ struct IslandPillView: View {
     /// The left wing: the ring in the capsule's end, concentric with it.
     private var leadingWidth: CGFloat { isShown ? Self.inset + ring + Self.iconGap : 0 }
 
-    /// A capsule, except on a notch: square on top where it meets the screen's edge, round below, so it
-    /// reads as the notch itself widening.
+    /// A capsule, except on a notch: the notch's own outline, flaring into the screen's top edge through
+    /// concave corners and round below, so it reads as the notch itself widening.
     private var shape: AnyShape {
         if case .notch = placement {
             let radius = capsuleHeight / 2
-            return AnyShape(UnevenRoundedRectangle(
-                bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous))
+            return AnyShape(NotchShape(bottomRadius: radius))
         }
         return AnyShape(Capsule(style: .continuous))
     }
