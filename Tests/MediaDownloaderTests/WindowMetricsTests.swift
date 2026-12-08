@@ -63,3 +63,20 @@ final class WindowMetricsTests: XCTestCase {
         XCTAssertEqual(IslandPillView.centreWidth(for: .floating), 0)
     }
 }
+
+final class OverallProgressTests: XCTestCase {
+    func testVideoThenAudioNeverGoesBackwards() {
+        var progress = OverallProgress()
+        var seen: [Double] = []
+        for f in [0.1, 0.5, 1.0, 0.05, 0.5, 1.0] { seen.append(progress.update(streamFraction: f)) }
+        XCTAssertEqual(seen, seen.sorted())
+        XCTAssertEqual(seen[2], OverallProgress.firstStreamShare, accuracy: 0.0001)
+        XCTAssertEqual(seen.last!, OverallProgress.ceiling, accuracy: 0.0001)
+    }
+
+    func testSmallDipIsIgnored() {
+        var progress = OverallProgress()
+        progress.update(streamFraction: 0.4)
+        XCTAssertEqual(progress.update(streamFraction: 0.3), 0.4 * OverallProgress.firstStreamShare, accuracy: 0.0001)
+    }
+}

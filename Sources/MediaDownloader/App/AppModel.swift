@@ -6,7 +6,8 @@ final class AppModel: ObservableObject {
     @Published var inputText = ""
     @Published private(set) var history: [DownloadItem] = []
     @Published private(set) var isDownloading = false
-    /// 0...1 while yt-dlp is transferring; nil while starting up or converting.
+    /// 0...1 across the whole download, only ever moving forward; nil until the first progress arrives.
+    /// Holds its last value while converting, so the ring never empties and refills mid-download.
     @Published private(set) var downloadProgress: Double?
     @Published var statusMessage: String?
     @Published var activeTrimSession: ActiveTrimSession?
@@ -239,8 +240,14 @@ final class AppModel: ObservableObject {
     var onCopiedLinkStarted: ((String) -> Void)?
 
     /// A media link was copied anywhere on the Mac: download it in the background.
+    /// The copied link being downloaded right now. It is in neither the queue nor history yet, so without
+    /// this a second copy of the same link (some apps write the clipboard twice) queued a repeat download.
+    private var copiedLinkInFlight: String?
+    private var overallProgress = OverallProgress()
+
     func downloadCopiedLink(_ url: String) {
-        guard !history.contains(where: { $0.sourceURL == url }), !copiedLinkQueue.contains(url) else { return }
+        guard !history.contains(where: { $0.sourceURL == url }), !copiedLinkQueue.contains(url),
+              copiedLinkInFlight != url else { return }
         copiedLinkQueue.append(url)
         guard !isDownloading else { return }
         Task { await drainCopiedLinks() }
@@ -254,8 +261,11 @@ final class AppModel: ObservableObject {
         defer { isDrainingCopiedLinks = false }
         while !isDownloading, !copiedLinkQueue.isEmpty {
             let url = copiedLinkQueue.removeFirst()
+            if history.contains(where: { $0.sourceURL == url }) { continue }
+            copiedLinkInFlight = url
             onCopiedLinkStarted?(url)
             await startDownloadIfNeeded(url)
+            copiedLinkInFlight = nil
             let title = history.first(where: { $0.sourceURL == url })?.displayName ?? url
             onCopiedLinkFinished?(title, statusMessage ?? "")
         }
@@ -271,6 +281,7 @@ final class AppModel: ObservableObject {
 
         isDownloading = true
         downloadProgress = nil
+        overallProgress = OverallProgress()
         statusMessage = "Downloading..."
 
         do {
@@ -280,17 +291,12 @@ final class AppModel: ObservableObject {
             ) { [weak self] fraction in
                 Task { @MainActor [weak self] in
                     guard let self, self.isDownloading else { return }
-                    // At 100% yt-dlp moves on to merging and converting, which has no percentage.
-                    // Fragmented streams report a rough early estimate that can dip; only move
-                    // backwards when a new stream (e.g. the audio after the video) starts over.
-                    if let current = self.downloadProgress, fraction < current, current - fraction < 0.5 {
-                        return
-                    }
-                    self.downloadProgress = fraction < 1 ? fraction : nil
+                    // One forward-only value across every stream; at 100% yt-dlp moves on to merging and
+                    // converting, which has no percentage, so the ring holds where it is.
+                    self.downloadProgress = self.overallProgress.update(streamFraction: fraction)
                     self.statusMessage = fraction < 1 ? "Downloading..." : "Converting..."
                 }
             }
-            downloadProgress = nil
             let thumbnailPath: URL?
             let photo = result.files.first { DownloadItem.photoExtensions.contains($0.pathExtension.lowercased()) }
             if result.files.first == photo, let photo {
