@@ -81,8 +81,12 @@ final class ClipboardLinkWatcher {
         guard pasteboard.changeCount != lastChangeCount else { return }
         lastChangeCount = pasteboard.changeCount
 
-        // Files (including the app's own copy of a finished download) are never links.
-        guard pasteboard.types?.contains(.fileURL) != true,
+        // Only plain text can be a link. Files (including the app's own copy of a finished download) and
+        // images (screenshot tools write big ones, sometimes lazily) are skipped without reading any data.
+        guard let types = pasteboard.types,
+              types.contains(.string),
+              !types.contains(.fileURL),
+              !types.contains(.tiff), !types.contains(.png),
               let text = pasteboard.string(forType: .string),
               let url = CopiedLinkDetector.mediaURL(from: text)
         else { return }

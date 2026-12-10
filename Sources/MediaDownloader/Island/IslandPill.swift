@@ -11,6 +11,10 @@ final class IslandPillState: ObservableObject {
 
     @Published var phase: Phase = .hidden
     @Published var progress: Double?
+    /// True while the pill's panel is ordered in. The pill only animates then: its display-linked timeline
+    /// runs every frame, so leaving it running after the panel is gone burns the main thread and GPU for
+    /// as long as the app is open.
+    @Published var isOnScreen = false
 }
 
 /// Where the pill sits, from the screen it shows on.
@@ -129,7 +133,10 @@ struct IslandPillView: View {
         // stays centred on the camera; the panel itself is centred there.
         Group {
             // Display-linked, so the flip and the ring move every frame rather than on progress ticks.
-            TimelineView(.animation(paused: state.phase == .hidden && motion.isAtRest)) { context in
+            // Paused by the panel leaving the screen, not by `motion.isAtRest`: `motion` isn't observed, so
+            // a pause condition read from it was never re-checked once it settled, and the timeline kept
+            // running at the display's refresh rate after every copied-link download.
+            TimelineView(.animation(paused: !state.isOnScreen)) { context in
                 let _ = motion.step(time: context.date.timeIntervalSinceReferenceDate, phase: iconPhase,
                                     progress: state.progress, reduceMotion: reduceMotion)
                 content
@@ -273,6 +280,7 @@ final class IslandPillController {
         self.screen = screen
         let panel = makePanel(screen: screen)
         state.progress = nil
+        state.isOnScreen = true
         panel.alphaValue = 1
         panel.orderFrontRegardless()
         DispatchQueue.main.async { self.state.phase = .downloading }
@@ -310,6 +318,7 @@ final class IslandPillController {
                     guard let self, self.state.phase == .hidden else { return }
                     panel.orderOut(nil)
                     panel.alphaValue = 1
+                    self.state.isOnScreen = false
                 })
             }
         }
@@ -324,6 +333,7 @@ final class IslandPillController {
         let current = screen.flatMap { old in NSScreen.screens.first { $0.displayID == old.displayID } }
         guard let target = current ?? Self.activeScreen() else {
             panel.orderOut(nil)
+            state.isOnScreen = false
             return
         }
         screen = target
