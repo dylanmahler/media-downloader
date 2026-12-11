@@ -318,15 +318,17 @@ private struct CircleIconButton: View {
 private struct SettingsSurface<S: InsettableShape>: ViewModifier {
     let shape: S
 
-    private static let veil = LinearGradient(
-        stops: [
-            .init(color: .black.opacity(0.74), location: 0),
-            .init(color: .black.opacity(0.62), location: 0.5),
-            .init(color: .black.opacity(0.56), location: 1),
-        ],
-        startPoint: .top,
-        endPoint: .bottom
-    )
+    private static var veil: LinearGradient {
+        LinearGradient(
+            stops: [
+                .init(color: .black.opacity(0.74), location: 0),
+                .init(color: .black.opacity(0.62), location: 0.5),
+                .init(color: .black.opacity(0.56), location: 1),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
 
     func body(content: Content) -> some View {
         content
