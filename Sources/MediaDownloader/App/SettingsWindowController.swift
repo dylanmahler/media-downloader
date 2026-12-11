@@ -9,7 +9,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.preferences = preferences
         self.onCheckForUpdates = onCheckForUpdates
 
-        let contentSize = NSSize(width: 560, height: 430)
+        let contentSize = NSSize(width: 560, height: 540)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: contentSize),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -21,6 +21,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.backgroundColor = SettingsColors.windowBackground
+        // The colours below are dark-only; without this, light mode drew black text on them.
+        window.appearance = NSAppearance(named: .darkAqua)
         window.minSize = contentSize
         window.maxSize = contentSize
         window.collectionBehavior = [.moveToActiveSpace]
@@ -80,10 +82,12 @@ private final class SettingsRootView: NSView {
 
         let generalTitle = sectionTitle("General")
         let generalCard = GeneralSettingsCard(onCheckForUpdates: onCheckForUpdates)
+        let downloadsTitle = sectionTitle("Downloads")
+        let downloadsCard = DownloadSettingsCard(preferences: preferences)
         let shortcutsTitle = sectionTitle("Shortcuts")
         let shortcutsCard = ShortcutSettingsCard(preferences: preferences)
 
-        [generalTitle, generalCard, shortcutsTitle, shortcutsCard].forEach {
+        [generalTitle, generalCard, downloadsTitle, downloadsCard, shortcutsTitle, shortcutsCard].forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false
             addSubview($0)
         }
@@ -97,8 +101,16 @@ private final class SettingsRootView: NSView {
             generalCard.topAnchor.constraint(equalTo: generalTitle.bottomAnchor, constant: 22),
             generalCard.heightAnchor.constraint(equalToConstant: 96),
 
+            downloadsTitle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.leading),
+            downloadsTitle.topAnchor.constraint(equalTo: generalCard.bottomAnchor, constant: 30),
+
+            downloadsCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.leading),
+            downloadsCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.leading),
+            downloadsCard.topAnchor.constraint(equalTo: downloadsTitle.bottomAnchor, constant: 20),
+            downloadsCard.heightAnchor.constraint(equalToConstant: 64),
+
             shortcutsTitle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.leading),
-            shortcutsTitle.topAnchor.constraint(equalTo: generalCard.bottomAnchor, constant: 30),
+            shortcutsTitle.topAnchor.constraint(equalTo: downloadsCard.bottomAnchor, constant: 30),
 
             shortcutsCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.leading),
             shortcutsCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.leading),
@@ -187,6 +199,78 @@ private final class GeneralSettingsCard: NSView {
         return normalizedVersion.lowercased().hasPrefix("v")
             ? normalizedVersion
             : "v\(normalizedVersion)"
+    }
+}
+
+/// "Auto-download copied links", the same preference as the menu bar item. Either one changing it
+/// updates the other, and the app starts or stops watching the clipboard.
+private final class DownloadSettingsCard: NSView {
+    private let preferences: PreferencesStore
+    private let toggle = NSSwitch()
+    private var observer: NSObjectProtocol?
+
+    init(preferences: PreferencesStore) {
+        self.preferences = preferences
+        super.init(frame: .zero)
+        setupCardLayer()
+
+        let title = NSTextField(labelWithString: "Auto-download copied links")
+        title.font = .systemFont(ofSize: 13, weight: .regular)
+        title.textColor = .labelColor
+        title.translatesAutoresizingMaskIntoConstraints = false
+
+        let subtitle = NSTextField(labelWithString: "Copy a link from X, TikTok, Instagram, YouTube or SoundCloud and it downloads.")
+        subtitle.font = .systemFont(ofSize: 11.5, weight: .regular)
+        subtitle.textColor = .secondaryLabelColor
+        subtitle.lineBreakMode = .byTruncatingTail
+        subtitle.translatesAutoresizingMaskIntoConstraints = false
+
+        toggle.controlSize = .small
+        toggle.state = preferences.autoDownloadCopiedLinks ? .on : .off
+        toggle.target = self
+        toggle.action = #selector(toggleChanged)
+        toggle.setAccessibilityLabel("Auto-download copied links")
+        toggle.translatesAutoresizingMaskIntoConstraints = false
+
+        [title, subtitle, toggle].forEach(addSubview)
+
+        NSLayoutConstraint.activate([
+            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 15),
+            title.bottomAnchor.constraint(equalTo: centerYAnchor, constant: -1),
+
+            subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor),
+            subtitle.topAnchor.constraint(equalTo: centerYAnchor, constant: 2),
+            subtitle.trailingAnchor.constraint(lessThanOrEqualTo: toggle.leadingAnchor, constant: -16),
+
+            toggle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -22),
+            toggle.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+
+        observer = NotificationCenter.default.addObserver(
+            forName: .mediaDownloaderAutoDownloadDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncFromPreferences() }
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    deinit {
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    @objc private func toggleChanged() {
+        preferences.autoDownloadCopiedLinks = toggle.state == .on
+    }
+
+    private func syncFromPreferences() {
+        toggle.state = preferences.autoDownloadCopiedLinks ? .on : .off
     }
 }
 

@@ -166,7 +166,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Set by the app delegate: puts the main window away first. On island and notch screens it floats
+    /// above normal windows, so Settings would open underneath it, out of reach.
+    var onWillShowSettings: (() -> Void)?
+
+    var isSettingsVisible: Bool {
+        settingsWindowController?.window?.isVisible == true
+    }
+
     func showSettings() {
+        onWillShowSettings?()
         if settingsWindowController == nil {
             settingsWindowController = SettingsWindowController(
                 preferences: preferences,

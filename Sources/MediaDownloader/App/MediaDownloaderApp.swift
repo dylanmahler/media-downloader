@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private var hotKeyObserver: NSObjectProtocol?
     private var screenObserver: NSObjectProtocol?
+    private var autoDownloadObserver: NSObjectProtocol?
     private var statusItem: NSStatusItem?
     private var downloadingObserver: AnyCancellable?
     private lazy var clipboardWatcher = ClipboardLinkWatcher { [weak self] url in
@@ -63,8 +64,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.notify(title: message, body: title)
             }
         }
+        model.onWillShowSettings = { [weak self] in
+            guard let self else { return }
+            pendingHide?.cancel()
+            pendingHide = nil
+            presentation.close()
+            window?.orderOut(nil)
+        }
         if preferences.autoDownloadCopiedLinks {
             clipboardWatcher.start()
+        }
+        autoDownloadObserver = NotificationCenter.default.addObserver(
+            forName: .mediaDownloaderAutoDownloadDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.applyAutoDownloadPreference()
+            }
         }
         model.updateYtDlp(manual: false)
         activationHotKey.registerActivationHotKey(preferences.hotKeyShortcut(for: .activateApp))
@@ -110,6 +127,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // presses. A deliberate open (hotkey, menu bar icon, pill) doesn't come through here.
         if pendingHide != nil { return }
         if let lastHide, Date().timeIntervalSince(lastHide) < Self.reopenGrace { return }
+        // Coming back to an open Settings window: don't cover it with the main window.
+        if model.isSettingsVisible { return }
         presentReadyWindow(activate: false)
     }
 
@@ -493,6 +512,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleAutoDownloadFromMenu() {
         preferences.autoDownloadCopiedLinks.toggle()
+    }
+
+    private func applyAutoDownloadPreference() {
         if preferences.autoDownloadCopiedLinks {
             clipboardWatcher.start()
         } else {

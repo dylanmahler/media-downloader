@@ -27,7 +27,12 @@ final class PreferencesStore {
     /// Download media links as soon as they're copied. On unless turned off.
     var autoDownloadCopiedLinks: Bool {
         get { defaults.object(forKey: "autoDownloadCopiedLinks") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "autoDownloadCopiedLinks") }
+        set {
+            guard newValue != autoDownloadCopiedLinks else { return }
+            defaults.set(newValue, forKey: "autoDownloadCopiedLinks")
+            // The menu bar item and Settings both change this; the app starts or stops the watcher.
+            NotificationCenter.default.post(name: .mediaDownloaderAutoDownloadDidChange, object: nil)
+        }
     }
 
     func hotKeyShortcut(for action: HotKeyAction) -> HotKeyShortcut {
