@@ -100,11 +100,15 @@ private enum SettingsColors {
 private final class SettingsState: ObservableObject {
     let preferences: PreferencesStore
     @Published var autoDownload: Bool
+    @Published private(set) var videoFolder: URL
+    @Published private(set) var audioFolder: URL
     private var observer: NSObjectProtocol?
 
     init(preferences: PreferencesStore) {
         self.preferences = preferences
         autoDownload = preferences.autoDownloadCopiedLinks
+        videoFolder = preferences.downloadFolder
+        audioFolder = preferences.audioFolder
         observer = NotificationCenter.default.addObserver(
             forName: .mediaDownloaderAutoDownloadDidChange,
             object: nil,
@@ -120,6 +124,35 @@ private final class SettingsState: ObservableObject {
 
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    enum Folder { case video, audio }
+
+    func chooseFolder(_ folder: Folder) {
+        let current = folder == .video ? preferences.downloadFolder : preferences.audioFolder
+        try? FileManager.default.createDirectory(at: current, withIntermediateDirectories: true)
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = current
+        panel.prompt = "Choose"
+        panel.message = folder == .video ? "Where videos and photos are saved" : "Where audio (.m4a) is saved"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        switch folder {
+        case .video:
+            preferences.downloadFolder = url
+            videoFolder = url
+        case .audio:
+            preferences.audioFolder = url
+            audioFolder = url
+        }
+    }
+
+    func reveal(_ url: URL) {
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     func setAutoDownload(_ value: Bool) {
@@ -148,6 +181,13 @@ private struct SettingsView: View {
                         .labelsHidden()
                         .accessibilityLabel("Auto-download copied links")
                 }
+                SettingsDivider()
+                FolderRow(title: "Video folder", folder: state.videoFolder,
+                          onChange: { state.chooseFolder(.video) }, onReveal: { state.reveal(state.videoFolder) })
+                SettingsDivider()
+                FolderRow(title: "Audio folder", subtitle: "SoundCloud and other audio-only links. Point Traktor here.",
+                          folder: state.audioFolder,
+                          onChange: { state.chooseFolder(.audio) }, onReveal: { state.reveal(state.audioFolder) })
             }
 
             SettingsSection(title: "Shortcuts") {
@@ -252,6 +292,38 @@ private struct SettingsRow<Accessory: View>: View {
         .padding(.horizontal, SettingsMetrics.rowInset)
         .padding(.vertical, subtitle == nil ? 0 : 11)
         .frame(minHeight: SettingsMetrics.rowHeight)
+    }
+}
+
+/// A folder setting: its name (click to show it in Finder) and a Change pill.
+private struct FolderRow: View {
+    let title: String
+    var subtitle: String?
+    let folder: URL
+    let onChange: () -> Void
+    let onReveal: () -> Void
+
+    var body: some View {
+        SettingsRow(title: title, subtitle: subtitle) {
+            HStack(spacing: 8) {
+                Button(action: onReveal) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 11))
+                        Text(folder.lastPathComponent)
+                            .font(.system(size: 12.5))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .frame(maxWidth: 130, alignment: .trailing)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help(folder.path)
+
+                PillButton(title: "Change", action: onChange)
+            }
+        }
     }
 }
 

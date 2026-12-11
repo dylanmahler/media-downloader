@@ -304,7 +304,7 @@ final class AppModel: ObservableObject {
         statusMessage = "Downloading..."
 
         do {
-            let result = try await downloader.download(
+            var result = try await downloader.download(
                 sourceURL: sourceURL,
                 destinationFolder: preferences.downloadFolder
             ) { [weak self] fraction in
@@ -315,6 +315,10 @@ final class AppModel: ObservableObject {
                     self.downloadProgress = self.overallProgress.update(streamFraction: fraction)
                     self.statusMessage = fraction < 1 ? "Downloading..." : "Converting..."
                 }
+            }
+            // Audio goes to its own folder (for Traktor); if that fails it stays with the video.
+            if let moved = try? AudioFolder.relocate(result, to: preferences.audioFolder) {
+                result = moved
             }
             let thumbnailPath: URL?
             let photo = result.files.first { DownloadItem.photoExtensions.contains($0.pathExtension.lowercased()) }
