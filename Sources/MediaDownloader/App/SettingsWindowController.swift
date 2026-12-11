@@ -91,8 +91,8 @@ private enum SettingsMetrics {
 }
 
 private enum SettingsColors {
-    static let chipFill = NSColor(calibratedWhite: 1, alpha: 0.07)
-    static let chipBorder = NSColor(calibratedWhite: 1, alpha: 0.06)
+    static let chipFill = NSColor(calibratedWhite: 1, alpha: 0.1)
+    static let chipBorder = NSColor(calibratedWhite: 1, alpha: 0.08)
 }
 
 /// The auto-download switch, kept in step with the menu bar item.
@@ -196,6 +196,7 @@ private struct SettingsView: View {
         }
         .padding(.leading, 6)
         .padding(.top, 4)
+        .padding(.bottom, 6)
     }
 
     private static var versionText: String {
@@ -212,10 +213,10 @@ private struct SettingsSection<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.primary.opacity(0.6))
                 .padding(.leading, SettingsMetrics.rowInset)
 
             VStack(spacing: 0) { content }
@@ -379,7 +380,8 @@ private final class HotKeyRecorderButton: NSButton {
         attributedTitle = NSAttributedString(string: "")
         isBordered = false
         wantsLayer = true
-        layer?.cornerRadius = 8
+        // A capsule, like the Check for Updates pill (the recorder is 28pt tall).
+        layer?.cornerRadius = 14
         layer?.masksToBounds = true
         focusRingType = .none
         setButtonType(.momentaryPushIn)
@@ -411,7 +413,7 @@ private final class HotKeyRecorderButton: NSButton {
         let symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
         closeImageView.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
             .withSymbolConfiguration(symbolConfiguration)
-        closeImageView.contentTintColor = NSColor.labelColor.withAlphaComponent(0.4)
+        closeImageView.contentTintColor = NSColor.white.withAlphaComponent(0.4)
         closeImageView.imageScaling = .scaleProportionallyDown
         closeImageView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -466,7 +468,9 @@ private final class HotKeyRecorderButton: NSButton {
         let font = NSFont.systemFont(ofSize: isRecordingShortcut ? 12 : 13, weight: .medium)
         let color = isRecordingShortcut
             ? NSColor.controlAccentColor
-            : NSColor.labelColor.withAlphaComponent(0.88)
+            // Explicit white: a dynamic colour with alpha is resolved against the app's appearance (light
+            // mode), not the window's, which drew the keys black on the dark chip.
+            : NSColor.white.withAlphaComponent(0.92)
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
 
