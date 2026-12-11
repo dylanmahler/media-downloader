@@ -5,12 +5,15 @@ MODE="${1:-run}"
 APP_NAME="MediaDownloader"
 BUNDLE_ID="com.local.MediaDownloader"
 MIN_SYSTEM_VERSION="14.0"
-APP_VERSION="${APP_VERSION:-0.2.0}"
+# Dev builds are named and versioned so they can't be mistaken for the release in /Applications,
+# and they never check for updates (see AppModel.checkForUpdates).
+DISPLAY_NAME="MediaDownloader Dev"
+APP_VERSION="${APP_VERSION:-0.0.0-dev}"
 APP_BUILD="${APP_BUILD:-1}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
-APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
+APP_BUNDLE="$DIST_DIR/$DISPLAY_NAME.app"
 APP_CONTENTS="$APP_BUNDLE/Contents"
 APP_MACOS="$APP_CONTENTS/MacOS"
 APP_RESOURCES="$APP_CONTENTS/Resources"
@@ -20,13 +23,16 @@ APP_ICON="$ROOT_DIR/Resources/AppIcon.icns"
 
 cd "$ROOT_DIR"
 
-pkill -x "$APP_NAME" >/dev/null 2>&1 || true
+# Only quit earlier dev builds; the release in /Applications can keep running.
+pkill -f "$DIST_DIR/.*\.app/Contents/MacOS/$APP_NAME" >/dev/null 2>&1 || true
 
 swift build
 BUILD_BINARY="$(swift build --show-bin-path)/$APP_NAME"
 
-rm -rf "$APP_BUNDLE"
+rm -rf "$APP_BUNDLE" "$DIST_DIR/$APP_NAME.app"
 mkdir -p "$APP_MACOS" "$APP_RESOURCES"
+# Keep build output out of Spotlight, so searching for the app only finds the real one.
+touch "$DIST_DIR/.metadata_never_index"
 cp "$BUILD_BINARY" "$APP_BINARY"
 chmod +x "$APP_BINARY"
 cp "$APP_ICON" "$APP_RESOURCES/AppIcon.icns"
@@ -41,7 +47,7 @@ cat >"$INFO_PLIST" <<PLIST
   <key>CFBundleIdentifier</key>
   <string>$BUNDLE_ID</string>
   <key>CFBundleName</key>
-  <string>$APP_NAME</string>
+  <string>$DISPLAY_NAME</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleShortVersionString</key>
