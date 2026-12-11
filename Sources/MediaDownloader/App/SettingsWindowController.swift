@@ -1,44 +1,39 @@
 import AppKit
+import SwiftUI
 
+/// Settings, in the same dark glass as the bar and the history panel: one borderless surface with its
+/// own close button, grouped rows like the history rows, and pill controls. Esc or ⌘W closes it.
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
-    private let preferences: PreferencesStore
-    private let onCheckForUpdates: () -> Void
-
     init(preferences: PreferencesStore, onCheckForUpdates: @escaping () -> Void) {
-        self.preferences = preferences
-        self.onCheckForUpdates = onCheckForUpdates
-
-        let contentSize = NSSize(width: 560, height: 540)
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: contentSize),
-            styleMask: [.titled, .closable, .fullSizeContentView],
+        let window = SettingsPanelWindow(
+            contentRect: NSRect(origin: .zero, size: NSSize(width: SettingsMetrics.width, height: 400)),
+            styleMask: [.borderless, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "Settings"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        // The window's own shadow follows the rounded surface, so the SwiftUI side draws none.
+        window.hasShadow = true
         window.isMovableByWindowBackground = true
-        window.backgroundColor = SettingsColors.windowBackground
-        // The colours below are dark-only; without this, light mode drew black text on them.
+        window.isReleasedWhenClosed = false
+        // Always dark: it's dark glass whatever the system appearance, so text must be light.
         window.appearance = NSAppearance(named: .darkAqua)
-        window.minSize = contentSize
-        window.maxSize = contentSize
         window.collectionBehavior = [.moveToActiveSpace]
-        window.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        window.standardWindowButton(.zoomButton)?.isHidden = true
 
         super.init(window: window)
-
         window.delegate = self
-        let viewController = NSViewController()
-        viewController.view = SettingsRootView(
-            frame: NSRect(origin: .zero, size: contentSize),
-            preferences: preferences,
-            onCheckForUpdates: onCheckForUpdates
+
+        let root = SettingsView(
+            state: SettingsState(preferences: preferences),
+            onCheckForUpdates: onCheckForUpdates,
+            onClose: { [weak window] in window?.performClose(nil) }
         )
-        window.contentViewController = viewController
+        let hostingView = NSHostingView(rootView: root)
+        window.contentView = hostingView
+        window.setContentSize(hostingView.fittingSize)
     }
 
     required init?(coder: NSCoder) {
@@ -51,6 +46,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             window.center()
         }
         window.makeKeyAndOrderFront(nil)
+        // The shadow is traced from the rounded surface, which only exists once it has drawn.
+        window.invalidateShadow()
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -59,333 +56,309 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
+/// Borderless, so it needs telling it can take keys, and handles Esc and ⌘W itself.
+private final class SettingsPanelWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+
+    override func cancelOperation(_ sender: Any?) {
+        performClose(sender)
+    }
+
+    override func performClose(_ sender: Any?) {
+        // Borderless windows have no close button, so the default performClose beeps instead.
+        if delegate?.windowShouldClose?(self) == false { return }
+        close()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.shortcutModifiers == .command, event.charactersIgnoringModifiers == "w" {
+            performClose(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+private enum SettingsMetrics {
+    static let width: CGFloat = 460
+    static let radius: CGFloat = 28
+    static let padding: CGFloat = 12
+    /// Groups nest inside the surface: radius minus the padding between them.
+    static let groupRadius: CGFloat = radius - padding
+    static let rowHeight: CGFloat = 48
+    static let rowInset: CGFloat = 14
+}
+
 private enum SettingsColors {
-    static let windowBackground = NSColor(calibratedWhite: 0.145, alpha: 1)
-    static let cardBackground = NSColor(calibratedWhite: 0.155, alpha: 1)
-    static let cardBorder = NSColor(calibratedWhite: 1, alpha: 0.105)
-    static let separator = NSColor(calibratedWhite: 1, alpha: 0.095)
-    static let shortcutFill = NSColor(calibratedWhite: 1, alpha: 0.22)
-    static let shortcutBorder = NSColor(calibratedWhite: 1, alpha: 0.16)
+    static let chipFill = NSColor(calibratedWhite: 1, alpha: 0.07)
+    static let chipBorder = NSColor(calibratedWhite: 1, alpha: 0.06)
 }
 
-private final class SettingsRootView: NSView {
-    private enum Metrics {
-        static let contentWidth: CGFloat = 500
-        static let leading: CGFloat = 30
-        static let top: CGFloat = 52
-    }
-
-    init(frame: NSRect, preferences: PreferencesStore, onCheckForUpdates: @escaping () -> Void) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.backgroundColor = SettingsColors.windowBackground.cgColor
-
-        let generalTitle = sectionTitle("General")
-        let generalCard = GeneralSettingsCard(onCheckForUpdates: onCheckForUpdates)
-        let downloadsTitle = sectionTitle("Downloads")
-        let downloadsCard = DownloadSettingsCard(preferences: preferences)
-        let shortcutsTitle = sectionTitle("Shortcuts")
-        let shortcutsCard = ShortcutSettingsCard(preferences: preferences)
-
-        [generalTitle, generalCard, downloadsTitle, downloadsCard, shortcutsTitle, shortcutsCard].forEach {
-            $0.translatesAutoresizingMaskIntoConstraints = false
-            addSubview($0)
-        }
-
-        NSLayoutConstraint.activate([
-            generalTitle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.leading),
-            generalTitle.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.top),
-
-            generalCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.leading),
-            generalCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.leading),
-            generalCard.topAnchor.constraint(equalTo: generalTitle.bottomAnchor, constant: 22),
-            generalCard.heightAnchor.constraint(equalToConstant: 96),
-
-            downloadsTitle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.leading),
-            downloadsTitle.topAnchor.constraint(equalTo: generalCard.bottomAnchor, constant: 30),
-
-            downloadsCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.leading),
-            downloadsCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.leading),
-            downloadsCard.topAnchor.constraint(equalTo: downloadsTitle.bottomAnchor, constant: 20),
-            downloadsCard.heightAnchor.constraint(equalToConstant: 64),
-
-            shortcutsTitle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.leading),
-            shortcutsTitle.topAnchor.constraint(equalTo: downloadsCard.bottomAnchor, constant: 30),
-
-            shortcutsCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.leading),
-            shortcutsCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.leading),
-            shortcutsCard.topAnchor.constraint(equalTo: shortcutsTitle.bottomAnchor, constant: 20),
-            shortcutsCard.heightAnchor.constraint(equalToConstant: 114)
-        ])
-    }
-
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    private func sectionTitle(_ title: String) -> NSTextField {
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 19, weight: .regular)
-        label.textColor = .labelColor
-        return label
-    }
-}
-
-private final class GeneralSettingsCard: NSView {
-    private let onCheckForUpdates: () -> Void
-
-    init(onCheckForUpdates: @escaping () -> Void) {
-        self.onCheckForUpdates = onCheckForUpdates
-        super.init(frame: .zero)
-        setupCardLayer()
-
-        let icon = NSImageView()
-        icon.image = NSImage(named: NSImage.applicationIconName)
-        icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.translatesAutoresizingMaskIntoConstraints = false
-
-        let title = NSTextField(labelWithString: "MediaDownloader")
-        title.font = .systemFont(ofSize: 17, weight: .regular)
-        title.textColor = .labelColor
-        title.translatesAutoresizingMaskIntoConstraints = false
-
-        let subtitle = NSTextField(labelWithString: Self.versionText)
-        subtitle.font = .systemFont(ofSize: 13, weight: .regular)
-        subtitle.textColor = .secondaryLabelColor
-        subtitle.translatesAutoresizingMaskIntoConstraints = false
-
-        let updateButton = SettingsButton(title: "Check for Updates")
-        updateButton.target = self
-        updateButton.action = #selector(checkForUpdates)
-        updateButton.translatesAutoresizingMaskIntoConstraints = false
-
-        [icon, title, subtitle, updateButton].forEach(addSubview)
-
-        NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22),
-            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 52),
-            icon.heightAnchor.constraint(equalToConstant: 52),
-
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 16),
-            title.topAnchor.constraint(equalTo: icon.topAnchor, constant: 4),
-
-            subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-            subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 4),
-
-            updateButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24),
-            updateButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            updateButton.widthAnchor.constraint(equalToConstant: 210),
-            updateButton.heightAnchor.constraint(equalToConstant: 28)
-        ])
-    }
-
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    @objc private func checkForUpdates() {
-        onCheckForUpdates()
-    }
-
-    private static var versionText: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        let normalizedVersion = version?.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard let normalizedVersion, !normalizedVersion.isEmpty else {
-            return "v0.2.0"
-        }
-
-        return normalizedVersion.lowercased().hasPrefix("v")
-            ? normalizedVersion
-            : "v\(normalizedVersion)"
-    }
-}
-
-/// "Auto-download copied links", the same preference as the menu bar item. Either one changing it
-/// updates the other, and the app starts or stops watching the clipboard.
-private final class DownloadSettingsCard: NSView {
-    private let preferences: PreferencesStore
-    private let toggle = NSSwitch()
+/// The auto-download switch, kept in step with the menu bar item.
+@MainActor
+private final class SettingsState: ObservableObject {
+    let preferences: PreferencesStore
+    @Published var autoDownload: Bool
     private var observer: NSObjectProtocol?
 
     init(preferences: PreferencesStore) {
         self.preferences = preferences
-        super.init(frame: .zero)
-        setupCardLayer()
-
-        let title = NSTextField(labelWithString: "Auto-download copied links")
-        title.font = .systemFont(ofSize: 13, weight: .regular)
-        title.textColor = .labelColor
-        title.translatesAutoresizingMaskIntoConstraints = false
-
-        let subtitle = NSTextField(labelWithString: "Copy a link from X, TikTok, Instagram, YouTube or SoundCloud and it downloads.")
-        subtitle.font = .systemFont(ofSize: 11.5, weight: .regular)
-        subtitle.textColor = .secondaryLabelColor
-        subtitle.lineBreakMode = .byTruncatingTail
-        subtitle.translatesAutoresizingMaskIntoConstraints = false
-
-        toggle.controlSize = .small
-        toggle.state = preferences.autoDownloadCopiedLinks ? .on : .off
-        toggle.target = self
-        toggle.action = #selector(toggleChanged)
-        toggle.setAccessibilityLabel("Auto-download copied links")
-        toggle.translatesAutoresizingMaskIntoConstraints = false
-
-        [title, subtitle, toggle].forEach(addSubview)
-
-        NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 15),
-            title.bottomAnchor.constraint(equalTo: centerYAnchor, constant: -1),
-
-            subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-            subtitle.topAnchor.constraint(equalTo: centerYAnchor, constant: 2),
-            subtitle.trailingAnchor.constraint(lessThanOrEqualTo: toggle.leadingAnchor, constant: -16),
-
-            toggle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -22),
-            toggle.centerYAnchor.constraint(equalTo: centerYAnchor)
-        ])
-
+        autoDownload = preferences.autoDownloadCopiedLinks
         observer = NotificationCenter.default.addObserver(
             forName: .mediaDownloaderAutoDownloadDidChange,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.syncFromPreferences() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let value = self.preferences.autoDownloadCopiedLinks
+                if self.autoDownload != value { self.autoDownload = value }
+            }
         }
-    }
-
-    required init?(coder: NSCoder) {
-        nil
     }
 
     deinit {
-        if let observer {
-            NotificationCenter.default.removeObserver(observer)
-        }
+        if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
-    @objc private func toggleChanged() {
-        preferences.autoDownloadCopiedLinks = toggle.state == .on
-    }
-
-    private func syncFromPreferences() {
-        toggle.state = preferences.autoDownloadCopiedLinks ? .on : .off
+    func setAutoDownload(_ value: Bool) {
+        autoDownload = value
+        preferences.autoDownloadCopiedLinks = value
     }
 }
 
-private final class ShortcutSettingsCard: NSView {
-    init(preferences: PreferencesStore) {
-        super.init(frame: .zero)
-        setupCardLayer()
+private struct SettingsView: View {
+    @ObservedObject var state: SettingsState
+    let onCheckForUpdates: () -> Void
+    let onClose: () -> Void
 
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.spacing = 0
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            header
 
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor)
-        ])
-
-        for (index, action) in HotKeyAction.allCases.enumerated() {
-            stack.addArrangedSubview(ShortcutSettingsRow(
-                action: action,
-                shortcut: preferences.hotKeyShortcut(for: action),
-                showsSeparator: index < HotKeyAction.allCases.count - 1,
-                onRecord: { shortcut in
-                    preferences.setHotKeyShortcut(shortcut, for: action)
+            SettingsSection(title: "Downloads") {
+                SettingsRow(
+                    title: "Auto-download copied links",
+                    subtitle: "Copy a link from X, TikTok, Instagram, YouTube or SoundCloud and it downloads."
+                ) {
+                    Toggle("", isOn: Binding(get: { state.autoDownload }, set: state.setAutoDownload))
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
+                        .accessibilityLabel("Auto-download copied links")
                 }
-            ))
+            }
+
+            SettingsSection(title: "Shortcuts") {
+                ForEach(Array(HotKeyAction.allCases.enumerated()), id: \.element) { index, action in
+                    if index > 0 { SettingsDivider() }
+                    SettingsRow(title: action.title.replacingOccurrences(of: ":", with: "")) {
+                        HotKeyRecorder(
+                            shortcut: state.preferences.hotKeyShortcut(for: action),
+                            onRecord: { state.preferences.setHotKeyShortcut($0, for: action) }
+                        )
+                        .frame(width: 124, height: 28)
+                    }
+                }
+            }
         }
+        .padding(SettingsMetrics.padding)
+        .padding(.bottom, 4)
+        .frame(width: SettingsMetrics.width)
+        .fixedSize(horizontal: false, vertical: true)
+        .modifier(SettingsSurface(shape: RoundedRectangle(cornerRadius: SettingsMetrics.radius, style: .continuous)))
+        .environment(\.colorScheme, .dark)
     }
 
-    required init?(coder: NSCoder) {
-        nil
+    private var header: some View {
+        HStack(spacing: 12) {
+            if let icon = NSImage(named: NSImage.applicationIconName) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 40, height: 40)
+            }
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Media Downloader")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(Self.versionText)
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 12)
+
+            PillButton(title: "Check for Updates", action: onCheckForUpdates)
+            CircleIconButton(systemName: "xmark", help: "Close", action: onClose)
+        }
+        .padding(.leading, 6)
+        .padding(.top, 4)
+    }
+
+    private static var versionText: String {
+        let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let version, !version.isEmpty else { return "Development build" }
+        return version.lowercased().hasPrefix("v") ? version : "v\(version)"
     }
 }
 
-private final class ShortcutSettingsRow: NSView {
-    init(
-        action: HotKeyAction,
-        shortcut: HotKeyShortcut,
-        showsSeparator: Bool,
-        onRecord: @escaping (HotKeyShortcut) -> Void
-    ) {
-        super.init(frame: .zero)
+/// A small caption over a rounded group of rows, like an inset list.
+private struct SettingsSection<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
 
-        let title = NSTextField(labelWithString: action.title.replacingOccurrences(of: ":", with: ""))
-        title.font = .systemFont(ofSize: 13, weight: .regular)
-        title.textColor = .labelColor
-        title.translatesAutoresizingMaskIntoConstraints = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, SettingsMetrics.rowInset)
 
-        let recorder = HotKeyRecorderButton(shortcut: shortcut, onRecord: onRecord)
-        recorder.translatesAutoresizingMaskIntoConstraints = false
-
-        addSubview(title)
-        addSubview(recorder)
-
-        var constraints: [NSLayoutConstraint] = [
-            heightAnchor.constraint(equalToConstant: 38),
-            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
-            title.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-            recorder.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            recorder.centerYAnchor.constraint(equalTo: centerYAnchor),
-            recorder.widthAnchor.constraint(equalToConstant: 120),
-            recorder.heightAnchor.constraint(equalToConstant: 24)
-        ]
-
-        if showsSeparator {
-            let separator = NSView()
-            separator.wantsLayer = true
-            separator.layer?.backgroundColor = SettingsColors.separator.cgColor
-            separator.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(separator)
-            constraints.append(contentsOf: [
-                separator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
-                separator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-                separator.bottomAnchor.constraint(equalTo: bottomAnchor),
-                separator.heightAnchor.constraint(equalToConstant: 1)
-            ])
+            VStack(spacing: 0) { content }
+                .background {
+                    RoundedRectangle(cornerRadius: SettingsMetrics.groupRadius, style: .continuous)
+                        .fill(Color.primary.opacity(0.055))
+                }
         }
-
-        NSLayoutConstraint.activate(constraints)
-    }
-
-    required init?(coder: NSCoder) {
-        nil
     }
 }
 
-private final class SettingsButton: NSButton {
-    init(title: String) {
-        super.init(frame: .zero)
-        isBordered = false
-        wantsLayer = true
-        layer?.cornerRadius = 7
-        layer?.masksToBounds = true
-        layer?.backgroundColor = SettingsColors.shortcutFill.cgColor
-        layer?.borderColor = SettingsColors.shortcutBorder.cgColor
-        layer?.borderWidth = 1
-        focusRingType = .none
-        setButtonType(.momentaryPushIn)
-        attributedTitle = NSAttributedString(
-            string: title,
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 13, weight: .regular),
-                .foregroundColor: NSColor.labelColor.withAlphaComponent(0.9)
-            ]
-        )
+private struct SettingsRow<Accessory: View>: View {
+    let title: String
+    var subtitle: String?
+    @ViewBuilder let accessory: Accessory
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(.primary)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+            accessory
+        }
+        .padding(.horizontal, SettingsMetrics.rowInset)
+        .padding(.vertical, subtitle == nil ? 0 : 11)
+        .frame(minHeight: SettingsMetrics.rowHeight)
+    }
+}
+
+private struct SettingsDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.07))
+            .frame(height: 1)
+            .padding(.horizontal, SettingsMetrics.rowInset)
+    }
+}
+
+/// The history rows' button look: a faint rounded fill that brightens on hover.
+private struct PillButton: View {
+    let title: String
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .background {
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(isHovering ? 0.12 : 0.07))
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.primary.opacity(0.85))
+        .onHover { isHovering = $0 }
+        .animation(.easeOut(duration: 0.1), value: isHovering)
+    }
+}
+
+private struct CircleIconButton: View {
+    let systemName: String
+    let help: String
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11, weight: .bold))
+                .frame(width: 30, height: 30)
+                .background {
+                    Circle().fill(Color.primary.opacity(isHovering ? 0.12 : 0.07))
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(help)
+        .accessibilityLabel(help)
+        .onHover { isHovering = $0 }
+        .animation(.easeOut(duration: 0.1), value: isHovering)
+    }
+}
+
+/// Liquid Glass on macOS 26 and later, under a dark veil so light text reads over any desktop, light
+/// mode included; frosted material before that. A bright rim like the history panel's.
+private struct SettingsSurface<S: InsettableShape>: ViewModifier {
+    let shape: S
+
+    private static let veil = LinearGradient(
+        stops: [
+            .init(color: .black.opacity(0.74), location: 0),
+            .init(color: .black.opacity(0.62), location: 0.5),
+            .init(color: .black.opacity(0.56), location: 1),
+        ],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+
+    func body(content: Content) -> some View {
+        content
+            .background { shape.fill(Self.veil) }
+            .modifier(SettingsGlass(shape: shape))
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(IslandStyle.rim, lineWidth: 1).opacity(0.7) }
+    }
+}
+
+private struct SettingsGlass<S: InsettableShape>: ViewModifier {
+    let shape: S
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background(.ultraThinMaterial, in: shape)
+        }
+    }
+}
+
+/// The AppKit recorder (it needs raw key events) inside the SwiftUI rows.
+private struct HotKeyRecorder: NSViewRepresentable {
+    let shortcut: HotKeyShortcut
+    let onRecord: (HotKeyShortcut) -> Void
+
+    func makeNSView(context: Context) -> HotKeyRecorderButton {
+        HotKeyRecorderButton(shortcut: shortcut, onRecord: onRecord)
     }
 
-    required init?(coder: NSCoder) {
-        nil
-    }
+    func updateNSView(_ nsView: HotKeyRecorderButton, context: Context) {}
 }
 
 private final class HotKeyRecorderButton: NSButton {
@@ -404,7 +377,7 @@ private final class HotKeyRecorderButton: NSButton {
         attributedTitle = NSAttributedString(string: "")
         isBordered = false
         wantsLayer = true
-        layer?.cornerRadius = 7
+        layer?.cornerRadius = 8
         layer?.masksToBounds = true
         focusRingType = .none
         setButtonType(.momentaryPushIn)
@@ -433,10 +406,10 @@ private final class HotKeyRecorderButton: NSButton {
         shortcutLabel.isSelectable = false
         shortcutLabel.backgroundColor = .clear
 
-        let symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .regular)
+        let symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
         closeImageView.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
             .withSymbolConfiguration(symbolConfiguration)
-        closeImageView.contentTintColor = NSColor.labelColor.withAlphaComponent(0.82)
+        closeImageView.contentTintColor = NSColor.labelColor.withAlphaComponent(0.4)
         closeImageView.imageScaling = .scaleProportionallyDown
         closeImageView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -446,9 +419,9 @@ private final class HotKeyRecorderButton: NSButton {
         NSLayoutConstraint.activate([
             shortcutLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             shortcutLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            shortcutLabel.widthAnchor.constraint(equalToConstant: 74),
+            shortcutLabel.widthAnchor.constraint(equalToConstant: 78),
 
-            closeImageView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            closeImageView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             closeImageView.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeImageView.widthAnchor.constraint(equalToConstant: 12),
             closeImageView.heightAnchor.constraint(equalToConstant: 12)
@@ -488,7 +461,7 @@ private final class HotKeyRecorderButton: NSButton {
 
     private func updateAppearance() {
         let text = isRecordingShortcut ? "Record shortcut" : shortcut.displayText
-        let font = NSFont.systemFont(ofSize: isRecordingShortcut ? 12 : 13, weight: .regular)
+        let font = NSFont.systemFont(ofSize: isRecordingShortcut ? 12 : 13, weight: .medium)
         let color = isRecordingShortcut
             ? NSColor.controlAccentColor
             : NSColor.labelColor.withAlphaComponent(0.88)
@@ -506,11 +479,11 @@ private final class HotKeyRecorderButton: NSButton {
         closeImageView.isHidden = isRecordingShortcut
         layer?.backgroundColor = (isRecordingShortcut
             ? NSColor.controlAccentColor.withAlphaComponent(0.14)
-            : SettingsColors.shortcutFill
+            : SettingsColors.chipFill
         ).cgColor
         layer?.borderColor = (isRecordingShortcut
             ? NSColor.controlAccentColor.withAlphaComponent(0.48)
-            : SettingsColors.shortcutBorder
+            : SettingsColors.chipBorder
         ).cgColor
         layer?.borderWidth = 1
     }
@@ -543,15 +516,4 @@ private final class HotKeyRecorderButton: NSButton {
     private static let modifierOnlyKeyCodes: Set<UInt16> = [
         54, 55, 56, 57, 58, 59, 60, 61, 62
     ]
-}
-
-private extension NSView {
-    func setupCardLayer() {
-        wantsLayer = true
-        layer?.cornerRadius = 10
-        layer?.masksToBounds = true
-        layer?.backgroundColor = SettingsColors.cardBackground.cgColor
-        layer?.borderColor = SettingsColors.cardBorder.cgColor
-        layer?.borderWidth = 1
-    }
 }
