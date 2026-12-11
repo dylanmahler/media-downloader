@@ -3,6 +3,7 @@ import Foundation
 final class PreferencesStore {
     private let downloadFolderKey = "downloadFolderPath"
     private let hotKeyPrefix = "hotKeyShortcut."
+    private let audioFolderKey = "audioFolderPath"
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -22,6 +23,26 @@ final class PreferencesStore {
         set {
             defaults.set(newValue.path, forKey: downloadFolderKey)
         }
+    }
+
+    /// Audio-only downloads (.m4a) go here, apart from video, so a DJ app like Traktor can watch it.
+    /// Defaults to ~/Music/Media Downloader, inside the Music folder Traktor scans out of the box.
+    var audioFolder: URL {
+        get {
+            if let path = defaults.string(forKey: audioFolderKey), !path.isEmpty {
+                return URL(fileURLWithPath: path, isDirectory: true)
+            }
+            return Self.defaultAudioFolder
+        }
+        set {
+            defaults.set(newValue.path, forKey: audioFolderKey)
+        }
+    }
+
+    static var defaultAudioFolder: URL {
+        let music = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Music", isDirectory: true)
+        return music.appendingPathComponent("Media Downloader", isDirectory: true)
     }
 
     /// Download media links as soon as they're copied. On unless turned off.
