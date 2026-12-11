@@ -23,6 +23,21 @@ final class UpdateSourceTests: XCTestCase {
         XCTAssertEqual(result, .upToDate)
     }
 
+    func testPicksTheZipToInstallAndTheDMGToOpen() async throws {
+        let json = """
+        {"tag_name": "v9.0.0", "html_url": "https://github.com/dylanmahler/media-downloader/releases/tag/v9.0.0",
+         "assets": [
+           {"name": "MediaDownloader-macos-arm64.dmg", "browser_download_url": "https://example.com/a.dmg"},
+           {"name": "MediaDownloader-macos-arm64.zip", "browser_download_url": "https://example.com/a.zip"}
+         ]}
+        """
+        StubProtocol.handler = { _ in (200, Data(json.utf8)) }
+        let result = try await UpdateChecker(session: StubProtocol.session).check(currentVersion: "0.3.4")
+        guard case .updateAvailable(let update) = result else { return XCTFail("expected an update") }
+        XCTAssertEqual(update.archiveURL?.absoluteString, "https://example.com/a.zip")
+        XCTAssertEqual(update.downloadURL?.absoluteString, "https://example.com/a.dmg")
+    }
+
     func testServerErrorsStillThrow() async {
         StubProtocol.handler = { _ in (500, Data()) }
         do {

@@ -4,6 +4,8 @@ struct AppUpdate: Equatable {
     let version: String
     let releaseURL: URL
     let downloadURL: URL?
+    /// The release's .zip, which the app can unpack and install over itself.
+    var archiveURL: URL? = nil
 }
 
 struct DownloadedUpdate: Equatable {
@@ -74,12 +76,13 @@ struct UpdateChecker {
         return .updateAvailable(AppUpdate(
             version: latestVersion,
             releaseURL: release.htmlURL,
-            downloadURL: release.preferredDownloadURL
+            downloadURL: release.preferredDownloadURL,
+            archiveURL: release.archiveURL
         ))
     }
 
     func download(_ update: AppUpdate) async throws -> DownloadedUpdate {
-        guard let downloadURL = update.downloadURL else {
+        guard let downloadURL = update.archiveURL ?? update.downloadURL else {
             throw UpdateCheckError.missingDownloadAsset
         }
 
@@ -167,6 +170,10 @@ private struct GitHubRelease: Decodable {
     let tagName: String
     let htmlURL: URL
     let assets: [Asset]
+
+    var archiveURL: URL? {
+        assets.first { $0.name.lowercased().hasSuffix(".zip") }?.browserDownloadURL
+    }
 
     var preferredDownloadURL: URL? {
         assets.first { asset in

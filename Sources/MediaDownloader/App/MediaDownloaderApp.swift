@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKeyObserver: NSObjectProtocol?
     private var screenObserver: NSObjectProtocol?
     private var autoDownloadObserver: NSObjectProtocol?
+    private var updateTimer: Timer?
     private var statusItem: NSStatusItem?
     private var downloadingObserver: AnyCancellable?
     private lazy var clipboardWatcher = ClipboardLinkWatcher { [weak self] url in
@@ -71,6 +72,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             presentation.close()
             window?.orderOut(nil)
         }
+        model.isIdleForUpdate = { [weak self] in
+            guard let self else { return false }
+            let onScreen = [window, setupWindow].contains { $0?.isVisible == true }
+            return !onScreen && pendingHide == nil && !model.isSettingsVisible
+        }
+        // Quiet update checks while the app sits in the menu bar; the model spaces them out.
+        let updateTimer = Timer(timeInterval: 60 * 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.checkForUpdates(manual: false) }
+        }
+        updateTimer.tolerance = 5 * 60
+        RunLoop.main.add(updateTimer, forMode: .common)
+        self.updateTimer = updateTimer
         if preferences.autoDownloadCopiedLinks {
             clipboardWatcher.start()
         }
@@ -105,7 +118,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.screenParametersChanged()
             }
         }
-        presentReadyWindow(activate: true)
+        if CommandLine.arguments.contains(AppUpdateInstaller.relaunchArgument) {
+            // Relaunched by a background update: stay in the menu bar, just say what happened.
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+            notify(title: "Media Downloader updated", body: version.isEmpty ? "" : "Now on v\(version).")
+        } else {
+            presentReadyWindow(activate: true)
+        }
     }
 
     /// A display was plugged in or out, the lid closed, or a resolution changed while the window is open.
@@ -144,6 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presentation.close()
         window?.orderOut(nil)
         setupWindow?.orderOut(nil)
+        model.installReadyUpdateIfIdle()
     }
 
     /// Esc is caught before the text field or SwiftUI can swallow it, so one press always acts:
@@ -182,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 window.orderOut(nil)
                 window.alphaValue = 1
                 NSApp.hide(nil)
+                self.model.installReadyUpdateIfIdle()
             })
         }
         pendingHide = work
