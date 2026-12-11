@@ -157,4 +157,5 @@ extension NSEvent.ModifierFlags {
 
 extension Notification.Name {
     static let mediaDownloaderHotKeysDidChange = Notification.Name("MediaDownloaderHotKeysDidChange")
+    static let mediaDownloaderAutoDownloadDidChange = Notification.Name("MediaDownloaderAutoDownloadDidChange")
 }

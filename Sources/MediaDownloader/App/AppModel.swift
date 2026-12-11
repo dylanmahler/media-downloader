@@ -20,7 +20,14 @@ final class AppModel: ObservableObject {
     private let trimExporter = TrimExportService()
     private let updateChecker = UpdateChecker()
     private var pasteTask: Task<Void, Never>?
-    private var didRunAutomaticUpdateCheck = false
+    private var lastAutomaticUpdateCheck: Date?
+    /// A menu bar app can run for weeks, so quiet checks repeat rather than only at launch.
+    static let automaticUpdateInterval: TimeInterval = 6 * 60 * 60
+    private let updateInstaller = AppUpdateInstaller()
+    /// A verified update waiting for a quiet moment to swap itself in.
+    private var readyUpdate: (version: String, app: URL)?
+    /// Set by the app delegate: true while nothing is on screen, so a restart won't interrupt anything.
+    var isIdleForUpdate: () -> Bool = { false }
     private var settingsWindowController: SettingsWindowController?
 
     var downloadFolderPath: String {
@@ -116,11 +123,14 @@ final class AppModel: ObservableObject {
 
     func checkForUpdates(manual: Bool) {
         if !manual {
-            guard !didRunAutomaticUpdateCheck else { return }
-            didRunAutomaticUpdateCheck = true
+            if let lastAutomaticUpdateCheck,
+               Date().timeIntervalSince(lastAutomaticUpdateCheck) < Self.automaticUpdateInterval {
+                return
+            }
+            lastAutomaticUpdateCheck = Date()
         }
 
-        guard !isCheckingForUpdates else { return }
+        guard !isCheckingForUpdates, readyUpdate == nil || manual else { return }
 
         // Dev and test builds have no version; comparing "0.0.0" against any release would offer to replace them.
         guard let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
@@ -166,7 +176,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Set by the app delegate: puts the main window away first. On island and notch screens it floats
+    /// above normal windows, so Settings would open underneath it, out of reach.
+    var onWillShowSettings: (() -> Void)?
+
+    var isSettingsVisible: Bool {
+        settingsWindowController?.window?.isVisible == true
+    }
+
     func showSettings() {
+        onWillShowSettings?()
         if settingsWindowController == nil {
             settingsWindowController = SettingsWindowController(
                 preferences: preferences,
@@ -359,6 +378,7 @@ final class AppModel: ObservableObject {
 
         isDownloading = false
         downloadProgress = nil
+        installReadyUpdateIfIdle()
 
         // Links copied while a pasted download was running wait their turn.
         if !copiedLinkQueue.isEmpty, !isDrainingCopiedLinks {
@@ -389,6 +409,26 @@ final class AppModel: ObservableObject {
             alert.addButton(withTitle: "OK")
             alert.runModal()
         case .updateAvailable(let update):
+            // Signed builds install over themselves: right away when asked, otherwise at the next quiet moment.
+            if let downloadedUpdate, updateInstaller.canInstallInPlace,
+               downloadedUpdate.fileURL.pathExtension.lowercased() == "zip" {
+                do {
+                    let app = try updateInstaller.prepare(archive: downloadedUpdate.fileURL)
+                    readyUpdate = (update.version, app)
+                    if manual {
+                        installReadyUpdate(quietly: false)
+                    } else {
+                        installReadyUpdateIfIdle()
+                    }
+                    return
+                } catch {
+                    if manual {
+                        presentUpdateError(error)
+                    }
+                    return
+                }
+            }
+
             let alert = NSAlert()
             alert.messageText = "MediaDownloader \(update.version) is ready"
             alert.informativeText = downloadedUpdate == nil
@@ -404,6 +444,25 @@ final class AppModel: ObservableObject {
                 } else {
                     NSWorkspace.shared.open(update.downloadURL ?? update.releaseURL)
                 }
+            }
+        }
+    }
+
+    /// Called when a download finishes and when the window goes away.
+    func installReadyUpdateIfIdle() {
+        guard readyUpdate != nil, !isDownloading, copiedLinkQueue.isEmpty, isIdleForUpdate() else { return }
+        installReadyUpdate(quietly: true)
+    }
+
+    private func installReadyUpdate(quietly: Bool) {
+        guard let readyUpdate else { return }
+        do {
+            try updateInstaller.installAndRelaunch(readyUpdate.app, quietly: quietly)
+            NSApp.terminate(nil)
+        } catch {
+            self.readyUpdate = nil
+            if !quietly {
+                presentUpdateError(error)
             }
         }
     }
