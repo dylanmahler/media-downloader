@@ -132,8 +132,9 @@ final class AppModel: ObservableObject {
 
         guard !isCheckingForUpdates, readyUpdate == nil || manual else { return }
 
-        // Dev and test builds have no version; comparing "0.0.0" against any release would offer to replace them.
-        guard let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+        // Dev builds (build_and_run.sh) never update: a release would replace them, or open its DMG.
+        guard Bundle.main.bundleIdentifier == UpdateChecker.releaseBundleIdentifier,
+              let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
               !currentVersion.isEmpty else {
             if manual {
                 presentUpdateError(UpdateCheckError.unversionedBuild)
