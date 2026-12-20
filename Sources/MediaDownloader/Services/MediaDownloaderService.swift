@@ -43,7 +43,7 @@ actor MediaDownloaderService {
             }
         }
         // X serves photos outside yt-dlp's reach; its public embed data lists them.
-        if let tweetID = Self.tweetID(sourceURL), let post = await probeTweet(tweetID), post.hasPhotos {
+        if let tweetID = Self.tweetID(sourceURL), let post = await probeTweet(tweetID, sourceURL: sourceURL), post.hasPhotos {
             return try await downloadPost(post, sourceURL: sourceURL, destinationFolder: destinationFolder, onProgress: onProgress)
         }
         do {
@@ -188,15 +188,76 @@ actor MediaDownloaderService {
         return components.url
     }
 
-    /// Best-effort: nil when the endpoint is unreachable or the post is protected, deleted or has no media,
-    /// and yt-dlp takes over as before.
-    private func probeTweet(_ id: String) async -> MediaPost? {
+    /// Best-effort: nil when the post is protected, deleted or has no media, and yt-dlp takes over as before.
+    /// Tries X's public embed data first, then the post data yt-dlp fetches (X refused the embed
+    /// lookup for every post from Dec 2026).
+    private func probeTweet(_ id: String, sourceURL: String) async -> MediaPost? {
+        if let post = await probeTweetEmbed(id) { return post }
+        return await probeTweetWithYtDlp(id, sourceURL: sourceURL)
+    }
+
+    private func probeTweetEmbed(_ id: String) async -> MediaPost? {
         guard let url = URL(string: "https://cdn.syndication.twimg.com/tweet-result?id=\(id)&token=a") else { return nil }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return Self.tweetPost(json: data)
+    }
+
+    /// yt-dlp reads the whole post from X's GraphQL API but only keeps videos. `--write-pages` saves
+    /// those responses, which list every photo; we read them from a scratch folder.
+    private func probeTweetWithYtDlp(_ id: String, sourceURL: String) async -> MediaPost? {
+        let folder = fileManager.temporaryDirectory.appendingPathComponent("mdl-tweet-\(UUID().uuidString)")
+        guard (try? fileManager.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
+        defer { try? fileManager.removeItem(at: folder) }
+        // yt-dlp exits non-zero on photo-only posts ("No video could be found"), after saving the pages.
+        _ = try? await runProcess(
+            executable: "/usr/bin/env",
+            arguments: ["yt-dlp", "--simulate", "--no-playlist", "--ignore-no-formats-error", "--write-pages", sourceURL],
+            currentDirectory: folder
+        )
+        let pages = (try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for page in pages {
+            if let data = try? Data(contentsOf: page), let post = Self.tweetPost(graphQL: data, id: id) {
+                return post
+            }
+        }
+        return nil
+    }
+
+    /// Reads a GraphQL response from X (TweetResultByRestId or TweetDetail): the post whose rest_id is `id`,
+    /// never a quoted or replied-to post, with its media in order.
+    nonisolated static func tweetPost(graphQL data: Data, id: String) -> MediaPost? {
+        guard let root = try? JSONSerialization.jsonObject(with: data),
+              let tweet = findTweet(in: root, id: id),
+              let legacy = tweet["legacy"] as? [String: Any] else { return nil }
+        let entities = (legacy["extended_entities"] as? [String: Any]) ?? (legacy["entities"] as? [String: Any])
+        let media = (entities?["media"] as? [[String: Any]]) ?? []
+        var videos = 0
+        let items = media.compactMap { media -> MediaPost.Item? in
+            if media["type"] as? String == "photo" {
+                return (media["media_url_https"] as? String).flatMap(URL.init(string:)).flatMap(originalPhotoURL)
+                    .map(MediaPost.Item.photo)
+            }
+            videos += 1
+            return .video(index: videos)
+        }
+        guard !items.isEmpty else { return nil }
+        let user = ((tweet["core"] as? [String: Any])?["user_results"] as? [String: Any])?["result"] as? [String: Any]
+        let screenName = ((user?["core"] as? [String: Any])?["screen_name"] as? String)
+            ?? ((user?["legacy"] as? [String: Any])?["screen_name"] as? String)
+        return MediaPost(id: id, title: legacy["full_text"] as? String ?? "Post", uploader: screenName, items: items)
+    }
+
+    private nonisolated static func findTweet(in value: Any, id: String) -> [String: Any]? {
+        if let object = value as? [String: Any] {
+            if object["rest_id"] as? String == id, object["legacy"] is [String: Any] { return object }
+            for child in object.values { if let found = findTweet(in: child, id: id) { return found } }
+        } else if let array = value as? [Any] {
+            for child in array { if let found = findTweet(in: child, id: id) { return found } }
+        }
+        return nil
     }
 
     nonisolated static func isInstagramPost(_ url: String) -> Bool {
@@ -495,6 +556,7 @@ actor MediaDownloaderService {
     private func runProcess(
         executable: String,
         arguments: [String],
+        currentDirectory: URL? = nil,
         onLine: (@Sendable (String) -> Void)? = nil
     ) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
@@ -506,6 +568,7 @@ actor MediaDownloaderService {
 
             process.executableURL = URL(fileURLWithPath: executable)
             process.arguments = arguments
+            if let currentDirectory { process.currentDirectoryURL = currentDirectory }
             process.environment = DependencyChecker.processEnvironment
             process.standardOutput = stdout
             process.standardError = stderr
