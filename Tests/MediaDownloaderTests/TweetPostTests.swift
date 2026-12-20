@@ -29,4 +29,35 @@ final class TweetPostTests: XCTestCase {
         XCTAssertNil(MediaDownloaderService.tweetPost(json: Data(#"{"__typename": "TweetTombstone"}"#.utf8)))
         XCTAssertNil(MediaDownloaderService.tweetPost(json: Data("{}".utf8)))
     }
+
+    func testReadsTheCarouselFromXGraphQLAndSkipsTheQuotedPost() throws {
+        let json = #"""
+        {"data": {"tweetResult": {"result": {"__typename": "TweetWithVisibilityResults", "tweet": {
+          "rest_id": "42",
+          "core": {"user_results": {"result": {"rest_id": "7", "legacy": {}, "core": {"screen_name": "gnranat"}}}},
+          "legacy": {"full_text": "emoticon for you", "extended_entities": {"media": [
+            {"type": "photo", "media_url_https": "https://pbs.twimg.com/media/A.jpg"},
+            {"type": "photo", "media_url_https": "https://pbs.twimg.com/media/B.png"},
+            {"type": "animated_gif", "media_url_https": "https://pbs.twimg.com/tweet_video_thumb/C.jpg"}
+          ]}},
+          "quoted_status_result": {"result": {"rest_id": "41", "legacy": {"extended_entities": {"media": [
+            {"type": "photo", "media_url_https": "https://pbs.twimg.com/media/Q.jpg"}
+          ]}}}}
+        }}}}}
+        """#
+        let post = try XCTUnwrap(MediaDownloaderService.tweetPost(graphQL: Data(json.utf8), id: "42"))
+        XCTAssertEqual(post.items, [
+            .photo(URL(string: "https://pbs.twimg.com/media/A?format=jpg&name=orig")!),
+            .photo(URL(string: "https://pbs.twimg.com/media/B?format=png&name=orig")!),
+            .video(index: 1)
+        ])
+        XCTAssertEqual(post.baseName, "gnranat_42")
+        XCTAssertEqual(post.title, "emoticon for you")
+    }
+
+    func testGraphQLWithoutThePostOrMediaFallsBack() {
+        XCTAssertNil(MediaDownloaderService.tweetPost(graphQL: Data(#"{"guest_token": "1"}"#.utf8), id: "42"))
+        XCTAssertNil(MediaDownloaderService.tweetPost(graphQL: Data(#"{"rest_id": "42", "legacy": {"full_text": "text only"}}"#.utf8), id: "42"))
+        XCTAssertNil(MediaDownloaderService.tweetPost(graphQL: Data("not json".utf8), id: "42"))
+    }
 }
