@@ -46,6 +46,10 @@ actor MediaDownloaderService {
         if let tweetID = Self.tweetID(sourceURL), let post = await probeTweet(tweetID, sourceURL: sourceURL), post.hasPhotos {
             return try await downloadPost(post, sourceURL: sourceURL, destinationFolder: destinationFolder, onProgress: onProgress)
         }
+        // yt-dlp doesn't know Cosmos; its element pages name the original file.
+        if let elementID = Self.cosmosElementID(sourceURL) {
+            return try await downloadCosmosElement(elementID, destinationFolder: destinationFolder, onProgress: onProgress)
+        }
         do {
             return try await downloadMedia(sourceURL: sourceURL, destinationFolder: destinationFolder, onProgress: onProgress)
         } catch MediaDownloaderError.processFailed(let message) where Self.tweetID(sourceURL) != nil && message.contains("No video could be found") {
@@ -260,6 +264,92 @@ actor MediaDownloaderService {
         return nil
     }
 
+    // MARK: Cosmos elements
+
+    /// The element id of a cosmos.so/e/ID link. Profiles and collections aren't single images, so they don't count.
+    nonisolated static func cosmosElementID(_ url: String) -> String? {
+        guard let components = URLComponents(string: url.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = components.host?.lowercased(), host == "cosmos.so" || host == "www.cosmos.so"
+        else { return nil }
+        let parts = components.path.split(separator: "/").map(String.init)
+        guard parts.count >= 2, parts[0] == "e", parts[1].allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        return parts[1]
+    }
+
+    struct CosmosElement: Equatable {
+        let mediaURL: URL
+        let isVideo: Bool
+        let title: String
+        let uploader: String?
+    }
+
+    private struct CosmosPageData: Decodable {
+        struct Person: Decodable { let name: String? }
+        let type: String
+        let contentUrl: String
+        let description: String?
+        let author: Person?
+
+        enum CodingKeys: String, CodingKey {
+            case type = "@type"
+            case contentUrl, description, author
+        }
+    }
+
+    /// Reads the structured data (JSON-LD) in an element page. Its `contentUrl` is the file as Cosmos stores it:
+    /// adding a `format` or `w` parameter gets a re-encoded copy. Carousels only list their first image.
+    nonisolated static func cosmosElement(html: String) -> CosmosElement? {
+        guard let regex = try? NSRegularExpression(
+            pattern: #"<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>"#,
+            options: [.dotMatchesLineSeparators, .caseInsensitive]
+        ) else { return nil }
+        for match in regex.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
+            guard let range = Range(match.range(at: 1), in: html),
+                  let page = try? JSONDecoder().decode(CosmosPageData.self, from: Data(html[range].utf8)),
+                  ["ImageObject", "VideoObject"].contains(page.type),
+                  let url = URL(string: page.contentUrl), url.scheme == "https"
+            else { continue }
+            // Names inside captions are wrapped in <n> tags.
+            let caption = (page.description ?? "")
+                .replacingOccurrences(of: "</?n>", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let isVideo = page.type == "VideoObject"
+            return CosmosElement(
+                mediaURL: url,
+                isVideo: isVideo,
+                title: caption.isEmpty ? (isVideo ? "Cosmos video" : "Cosmos image") : caption,
+                uploader: page.author?.name
+            )
+        }
+        return nil
+    }
+
+    private func downloadCosmosElement(
+        _ id: String,
+        destinationFolder: URL,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> DownloadResult {
+        guard let pageURL = URL(string: "https://www.cosmos.so/e/\(id)") else { throw MediaDownloaderError.nothingToDownload }
+        var request = URLRequest(url: pageURL)
+        request.timeoutInterval = 30
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let element = Self.cosmosElement(html: String(decoding: data, as: UTF8.self))
+        else {
+            throw MediaDownloaderError.processFailed("Couldn't find an image on this Cosmos page. It may be private or deleted.")
+        }
+        if element.isVideo {
+            let video = try await downloadMedia(
+                sourceURL: element.mediaURL.absoluteString, destinationFolder: destinationFolder, onProgress: onProgress
+            )
+            return DownloadResult(fileURL: video.fileURL, title: element.title)
+        }
+        let post = MediaPost(id: id, title: element.title, uploader: element.uploader, items: [.photo(element.mediaURL)])
+        return try await downloadPost(
+            post, sourceURL: pageURL.absoluteString, destinationFolder: destinationFolder, onProgress: onProgress
+        )
+    }
+
     nonisolated static func isInstagramPost(_ url: String) -> Bool {
         guard let components = URLComponents(string: url.trimmingCharacters(in: .whitespacesAndNewlines)),
               let host = components.host?.lowercased(), host == "instagram.com" || host.hasSuffix(".instagram.com")
@@ -354,6 +444,8 @@ actor MediaDownloaderService {
     private func savePhoto(_ url: URL, named name: String, in folder: URL) async throws -> URL {
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
+        // Cosmos re-encodes to AVIF or WebP for clients that ask for them; this gets the original.
+        request.setValue("*/*", forHTTPHeaderField: "Accept")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else {
             throw MediaDownloaderError.processFailed("Couldn't download a photo from this post.")
@@ -363,6 +455,8 @@ actor MediaDownloaderService {
         case "image/png": ext = "png"
         case "image/webp": ext = "webp"
         case "image/heic": ext = "heic"
+        case "image/avif": ext = "avif"
+        case "image/gif": ext = "gif"
         default: ext = "jpg"
         }
         let fileURL = folder.appendingPathComponent(name).appendingPathExtension(ext)

@@ -37,6 +37,8 @@ enum CopiedLinkDetector {
             isMedia = parts.count == 1
         case "soundcloud.com":
             isMedia = parts.count == 2 && !["discover", "search", "you", "stream", "upload"].contains(parts[0])
+        case "cosmos.so":
+            isMedia = MediaDownloaderService.cosmosElementID(trimmed) != nil
         default:
             isMedia = false
         }
