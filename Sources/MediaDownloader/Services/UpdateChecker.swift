@@ -30,7 +30,7 @@ enum UpdateCheckError: LocalizedError {
         case .missingDownloadAsset:
             return "The latest GitHub release does not include a downloadable macOS app."
         case .unversionedBuild:
-            return "This is a development build with no version number, so it can't compare itself to a release."
+            return "This is a development build, so it doesn't update itself. The release in Applications does."
         }
     }
 }
@@ -41,6 +41,8 @@ struct UpdateChecker {
 
     /// This fork's own releases. Upstream releases lack the fork's features, so they must never be offered as updates.
     static let defaultRepository = "dylanmahler/media-downloader"
+    /// Only the release build (this id, signed by release_macos.sh) checks for updates; dev builds use com.local.
+    static let releaseBundleIdentifier = "com.pixelpoint.MediaDownloader"
 
     init(
         repository: String = UpdateChecker.defaultRepository,
