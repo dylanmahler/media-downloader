@@ -338,13 +338,18 @@ actor MediaDownloaderService {
         else {
             throw MediaDownloaderError.processFailed("Couldn't find an image on this Cosmos page. It may be private or deleted.")
         }
+        let post = MediaPost(id: id, title: element.title, uploader: element.uploader, items: [.photo(element.mediaURL)])
         if element.isVideo {
             let video = try await downloadMedia(
                 sourceURL: element.mediaURL.absoluteString, destinationFolder: destinationFolder, onProgress: onProgress
             )
-            return DownloadResult(fileURL: video.fileURL, title: element.title)
+            // yt-dlp names the file after the CDN's UUID; name it like the images instead.
+            let named = destinationFolder.appendingPathComponent(post.baseName)
+                .appendingPathExtension(video.fileURL.pathExtension)
+            try? fileManager.removeItem(at: named)
+            try fileManager.moveItem(at: video.fileURL, to: named)
+            return DownloadResult(fileURL: named, title: element.title)
         }
-        let post = MediaPost(id: id, title: element.title, uploader: element.uploader, items: [.photo(element.mediaURL)])
         return try await downloadPost(
             post, sourceURL: pageURL.absoluteString, destinationFolder: destinationFolder, onProgress: onProgress
         )
