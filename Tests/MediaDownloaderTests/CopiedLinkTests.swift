@@ -15,6 +15,8 @@ final class CopiedLinkTests: XCTestCase {
             "https://youtu.be/aqz-KE-bpKQ",
             "https://www.youtube.com/shorts/abc123",
             "https://soundcloud.com/forss/flickermood",
+            "https://www.cosmos.so/e/2107587668",
+            "https://cosmos.so/e/2107587668?utm_source=share",
             "  https://x.com/a/status/1\n"
         ] {
             XCTAssertNotNil(CopiedLinkDetector.mediaURL(from: link), link)
@@ -30,6 +32,9 @@ final class CopiedLinkTests: XCTestCase {
             "https://soundcloud.com/forss",
             "https://soundcloud.com/discover/sets",
             "https://www.instagram.com/someone/",
+            "https://www.cosmos.so/audreyelli",
+            "https://www.cosmos.so/audreyelli/posters",
+            "https://www.cosmos.so/e/",
             "https://example.com/a/status/1",
             "x.com/a/status/1",
             "look at https://x.com/a/status/1",

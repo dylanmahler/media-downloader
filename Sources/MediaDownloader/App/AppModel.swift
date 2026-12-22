@@ -321,7 +321,9 @@ final class AppModel: ObservableObject {
                 result = moved
             }
             let thumbnailPath: URL?
-            let photo = result.files.first { DownloadItem.photoExtensions.contains($0.pathExtension.lowercased()) }
+            let photo = result.files.first {
+                DownloadItem.photoExtensions.union(["gif"]).contains($0.pathExtension.lowercased())
+            }
             if result.files.first == photo, let photo {
                 thumbnailPath = try? await thumbnailGenerator.thumbnailPath(forArtwork: photo, named: photo)
             } else if let artworkURL = result.artworkURL {

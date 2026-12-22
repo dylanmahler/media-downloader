@@ -33,7 +33,7 @@ struct DownloadItem: Identifiable, Codable, Hashable {
         self.filePaths = filePaths
     }
 
-    static let photoExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "heic"]
+    static let photoExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "heic", "avif"]
 
     /// A photo, or a post of several files: there's nothing to trim.
     var isTrimmable: Bool {

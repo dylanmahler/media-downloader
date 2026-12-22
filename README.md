@@ -20,10 +20,10 @@ Media Downloader lets you download, quickly copy, reveal, and trim videos from s
 ## What's new in this fork
 
 - **Menu bar app.** No Dock icon. Click the menu bar icon to show or hide the window; right-click for Settings, Check for Updates, About and Quit. The icon shows a progress ring while a download runs. Esc hides the window.
-- **Download by copying.** Copy a link from X, TikTok, Instagram, YouTube or SoundCloud anywhere, and it downloads in the background and lands on your clipboard. Toggle it with Auto-download Copied Links.
+- **Download by copying.** Copy a link from X, TikTok, Instagram, YouTube, SoundCloud or Cosmos anywhere, and it downloads in the background and lands on your clipboard. Toggle it with Auto-download Copied Links.
 - **Siri-style bar.** On a MacBook with a Dynamic Island or notch, the bar grows out of the cutout at the top of the screen, with a Liquid Glass history panel below it (macOS 26+). On a Studio Display or other monitor, it's a glass bar in the middle of the screen.
 - **Download pill.** Background downloads show a small Live Activity–style pill: around the island or notch on a MacBook, or floating just under the menu bar on an external display. Click it to open the app.
-- **Photos and GIFs.** X GIFs save as real `.gif` files. X and Instagram photo posts save the photos.
+- **Photos and GIFs.** X GIFs save as real `.gif` files. X and Instagram photo posts save the photos. Cosmos element links (`cosmos.so/e/…`) save the original image; for a carousel, the first one.
 - **Audio.** SoundCloud and other audio-only links save as `.m4a` (the original stream, not re-encoded), tagged, with cover art.
 - **Drag out.** Drag a history row into any app to drop the file.
 - **Stays current.** `yt-dlp` updates itself daily, and app updates come from this fork's releases.
@@ -40,7 +40,7 @@ Media Downloader lets you download, quickly copy, reveal, and trim videos from s
 - X/Twitter GIFs are detected automatically and saved as real `.gif` files (the MP4 is kept for preview and trimming; trims of a GIF export as GIF too).
 - Audio-only links (SoundCloud and similar) are saved as `.m4a` (the stream itself, not re-encoded), tagged with the track name and artist and with the cover art embedded; trims export as `.m4a` too.
 - Lives in the menu bar instead of the Dock: click the icon to show or hide the window, right-click for Settings, Check for Updates, About and Quit. The icon fills in while a download runs.
-- Copy a media link anywhere (X, TikTok, Instagram, YouTube, SoundCloud) and it downloads in the background, copies the result and notifies you. Toggle it with Auto-download Copied Links in the menu bar menu.
+- Copy a media link anywhere (X, TikTok, Instagram, YouTube, SoundCloud, Cosmos) and it downloads in the background, copies the result and notifies you. Toggle it with Auto-download Copied Links in the menu bar menu.
 - Choose and persist a custom download folder.
 - Check this fork's GitHub Releases for app updates from the settings menu.
 

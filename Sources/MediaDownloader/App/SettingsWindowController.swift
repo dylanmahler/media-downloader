@@ -173,7 +173,7 @@ private struct SettingsView: View {
             SettingsSection(title: "Downloads") {
                 SettingsRow(
                     title: "Auto-download copied links",
-                    subtitle: "Copy a link from X, TikTok, Instagram, YouTube or SoundCloud and it downloads."
+                    subtitle: "Copy a link from X, TikTok, Instagram, YouTube, SoundCloud or Cosmos and it downloads."
                 ) {
                     Toggle("", isOn: Binding(get: { state.autoDownload }, set: state.setAutoDownload))
                         .toggleStyle(.switch)
